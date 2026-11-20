@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1E293B"/>
+      <stop offset="1" stop-color="#0B1220"/>
+    </linearGradient>
+    <linearGradient id="rec" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F87171"/>
+      <stop offset="1" stop-color="#DC2626"/>
+    </linearGradient>
+  </defs>
+  <!-- tile -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
+  <!-- capture frame: four corner brackets -->
+  <g fill="none" stroke="#22D3EE" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M104 196 V128 a24 24 0 0 1 24 -24 H196"/>
+    <path d="M316 104 H384 a24 24 0 0 1 24 24 V196"/>
+    <path d="M408 316 V384 a24 24 0 0 1 -24 24 H316"/>
+    <path d="M196 408 H128 a24 24 0 0 1 -24 -24 V316"/>
+  </g>
+  <!-- record dot -->
+  <circle cx="256" cy="256" r="92" fill="#F8FAFC"/>
+  <circle cx="256" cy="256" r="72" fill="url(#rec)"/>
+</svg>

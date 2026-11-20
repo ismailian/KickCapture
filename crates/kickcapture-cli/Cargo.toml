@@ -1,0 +1,42 @@
+[package]
+name = "kickcapture-cli"
+description = "KickCapture - native Kick livestream recorder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "kickcapture"
+path = "src/main.rs"
+
+[dependencies]
+kickcapture-core.workspace = true
+kickcapture-youtube.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+indicatif.workspace = true
+url.workspace = true
+futures.workspace = true
+toml.workspace = true
+chrono.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1.20"
+
+[package.metadata.packager]
+product-name = "KickCapture"
+identifier = "com.kickcapture.cli"
+formats = ["nsis"]
+before-packaging-command = "cargo build --release -p kickcapture-cli"
+out-dir = "../../target/installer"
+binaries = [{ path = "kickcapture", main = true }]
+icons = ["../../assets/icons/icon.ico", "../../assets/icons/icon-256.png"]
+description = "Native Kick livestream recorder (HLS, no FFmpeg)"
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"

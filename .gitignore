@@ -1,0 +1,7 @@
+/target
+/recordings
+*.part
+
+# Credentials: never commit
+youtube_token.json
+youtube.json

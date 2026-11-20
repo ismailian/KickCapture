@@ -1,0 +1,396 @@
+//! Application configuration (`config.toml`). Every field has a default so
+//! the file is optional; command line arguments override it.
+
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Error, Result};
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub general: GeneralSettings,
+    pub recording: RecordingSettings,
+    pub network: NetworkSettings,
+    pub storage: StorageSettings,
+    pub youtube: YoutubeSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GeneralSettings {
+    pub output_directory: PathBuf,
+    pub log_level: String,
+}
+
+impl Default for GeneralSettings {
+    fn default() -> Self {
+        Self { output_directory: PathBuf::from("./recordings"), log_level: "info".into() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ContainerPreference {
+    /// Use whatever the source delivers (MPEG-TS or fragmented MP4).
+    #[default]
+    Auto,
+    /// Require MPEG-TS; fail if the source is fMP4.
+    Ts,
+    /// Require fragmented MP4; fail if the source is MPEG-TS.
+    Mp4,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RecordingSettings {
+    /// `best`, `worst`, a name such as `1080p60`, or a comma separated
+    /// preference list (`1080p60,720p60`) which is an *explicit* fallback.
+    pub default_quality: String,
+    pub container: ContainerPreference,
+    pub segment_concurrency: usize,
+    pub max_retries: u32,
+    /// Download Kick `EXT-X-PREFETCH` segments ahead of time.
+    pub low_latency: bool,
+    /// How long a failed-but-still-listed segment keeps being retried.
+    pub missing_recovery_window_seconds: u64,
+    /// Seconds allowed for in-flight downloads after a stop request.
+    pub shutdown_grace_seconds: u64,
+    /// Consecutive playlist failures (offline/404) before the stream is
+    /// considered ended.
+    pub offline_grace_seconds: u64,
+    /// Start this many segments behind the live edge. `None` captures the
+    /// whole backlog the playlist still offers (usually ~30 s on Kick).
+    pub live_edge: Option<u32>,
+}
+
+impl Default for RecordingSettings {
+    fn default() -> Self {
+        Self {
+            default_quality: "best".into(),
+            container: ContainerPreference::Auto,
+            segment_concurrency: 3,
+            max_retries: 8,
+            low_latency: false,
+            missing_recovery_window_seconds: 60,
+            shutdown_grace_seconds: 20,
+            offline_grace_seconds: 90,
+            live_edge: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetworkSettings {
+    pub connect_timeout_seconds: u64,
+    pub request_timeout_seconds: u64,
+    pub initial_retry_delay_ms: u64,
+    pub max_retry_delay_seconds: u64,
+    /// Overrides the default browser-like user agent.
+    pub user_agent: Option<String>,
+    /// Upper bound for playlist / API bodies (memory safety).
+    pub max_playlist_bytes: u64,
+    /// Upper bound for a single media segment (disk safety).
+    pub max_segment_bytes: u64,
+    /// Allow plain `http://` media URLs. Off by default; an `https` master
+    /// never accepts `http` children regardless (no downgrade).
+    pub allow_insecure_http: bool,
+}
+
+impl Default for NetworkSettings {
+    fn default() -> Self {
+        Self {
+            connect_timeout_seconds: 15,
+            request_timeout_seconds: 60,
+            initial_retry_delay_ms: 1000,
+            max_retry_delay_seconds: 30,
+            user_agent: None,
+            max_playlist_bytes: 4 * 1024 * 1024,
+            max_segment_bytes: 512 * 1024 * 1024,
+            allow_insecure_http: false,
+        }
+    }
+}
+
+impl NetworkSettings {
+    pub fn connect_timeout(&self) -> Duration {
+        Duration::from_secs(self.connect_timeout_seconds)
+    }
+    pub fn request_timeout(&self) -> Duration {
+        Duration::from_secs(self.request_timeout_seconds)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StorageSettings {
+    /// Keep the per-segment files after a verified assembly.
+    pub preserve_segments: bool,
+    pub verify_checksums: bool,
+    pub resume_interrupted_recordings: bool,
+    /// fsync every segment before it is journaled (durability over speed).
+    pub fsync_segments: bool,
+    /// Stop recording cleanly when free space on the output volume drops
+    /// below this (e.g. `"1GB"`, `"500MiB"`; `"0"` disables the guard).
+    pub min_free_space: String,
+    /// Build `recording.ts` while recording (MPEG-TS sources). Stopping is
+    /// then instant, and with `preserve_segments = false` each segment file
+    /// is deleted once it is safely in the output.
+    pub live_assembly: bool,
+}
+
+impl Default for StorageSettings {
+    fn default() -> Self {
+        Self {
+            preserve_segments: true,
+            verify_checksums: true,
+            resume_interrupted_recordings: true,
+            fsync_segments: true,
+            min_free_space: "1GB".into(),
+            live_assembly: true,
+        }
+    }
+}
+
+impl StorageSettings {
+    /// Parsed `min_free_space` in bytes (`0` = disabled).
+    pub fn min_free_bytes(&self) -> Result<u64> {
+        if self.min_free_space.trim() == "0" {
+            return Ok(0);
+        }
+        crate::util::parse_size(&self.min_free_space)
+    }
+}
+
+/// Who can see an uploaded video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Privacy {
+    #[default]
+    Private,
+    Unlisted,
+    Public,
+}
+
+impl Privacy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Private => "private",
+            Self::Unlisted => "unlisted",
+            Self::Public => "public",
+        }
+    }
+}
+
+impl std::str::FromStr for Privacy {
+    type Err = Error;
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "private" => Ok(Self::Private),
+            "unlisted" => Ok(Self::Unlisted),
+            "public" => Ok(Self::Public),
+            other => Err(Error::Config(format!("unknown privacy `{other}` (private, unlisted, public)"))),
+        }
+    }
+}
+
+/// YouTube publishing (`kickcapture upload`, `record --upload`).
+///
+/// Uploading needs an OAuth client of type "Desktop app" from your own
+/// Google Cloud project with the YouTube Data API v3 enabled. The client id
+/// and secret can also come from `KICKCAPTURE_YOUTUBE_CLIENT_ID` and
+/// `KICKCAPTURE_YOUTUBE_CLIENT_SECRET`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct YoutubeSettings {
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+    /// Upload every finished recording made by `record` / `watch`.
+    pub auto_upload: bool,
+    /// Also upload recordings with missing segments or that were interrupted.
+    pub upload_incomplete: bool,
+    pub privacy: Privacy,
+    /// Placeholders: `{channel}`, `{title}`, `{category}`, `{date}`, `{time}`.
+    pub title_template: String,
+    pub description_template: String,
+    pub tags: Vec<String>,
+    /// YouTube video category (20 = Gaming, 22 = People & Blogs, 24 = Entertainment).
+    pub category_id: String,
+    pub made_for_kids: bool,
+    /// Notify channel subscribers about the upload (public videos only).
+    pub notify_subscribers: bool,
+    /// Size of each upload request, e.g. `"16MiB"` (rounded to 256 KiB).
+    pub chunk_size: String,
+}
+
+impl Default for YoutubeSettings {
+    fn default() -> Self {
+        Self {
+            client_id: None,
+            client_secret: None,
+            auto_upload: false,
+            upload_incomplete: false,
+            privacy: Privacy::Private,
+            title_template: "{channel} - {title} ({date})".into(),
+            description_template: "Livestream by {channel}, recorded on {date} at {time} UTC.
+Category: {category}"
+                .into(),
+            tags: Vec::new(),
+            category_id: "20".into(),
+            made_for_kids: false,
+            notify_subscribers: false,
+            chunk_size: "16MiB".into(),
+        }
+    }
+}
+
+/// Upload chunks must be multiples of 256 KiB.
+pub const UPLOAD_CHUNK_ALIGN: u64 = 256 * 1024;
+
+impl YoutubeSettings {
+    /// Parsed `chunk_size`, rounded up to a multiple of 256 KiB.
+    pub fn chunk_bytes(&self) -> Result<u64> {
+        let n = crate::util::parse_size(&self.chunk_size)?;
+        if !(UPLOAD_CHUNK_ALIGN..=1024 * 1024 * 1024).contains(&n) {
+            return Err(Error::Config("youtube.chunk_size must be between 256KiB and 1GiB".into()));
+        }
+        Ok(n.div_ceil(UPLOAD_CHUNK_ALIGN) * UPLOAD_CHUNK_ALIGN)
+    }
+
+    /// Client id/secret from the config file, overridden by the environment.
+    pub fn client_credentials(&self) -> Option<(String, String)> {
+        let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        let id = env("KICKCAPTURE_YOUTUBE_CLIENT_ID").or_else(|| self.client_id.clone())?;
+        let secret = env("KICKCAPTURE_YOUTUBE_CLIENT_SECRET").or_else(|| self.client_secret.clone())?;
+        Some((id.trim().to_owned(), secret.trim().to_owned()))
+    }
+}
+
+impl Settings {
+    /// `<config dir>/kickcapture/config.toml` (e.g. `~/.config/...` on Linux,
+    /// `%APPDATA%\...` on Windows).
+    pub fn default_path() -> Option<PathBuf> {
+        dirs::config_dir().map(|d| d.join("kickcapture").join("config.toml"))
+    }
+
+    /// Loads `path` if given, otherwise the default location if it exists,
+    /// otherwise built-in defaults.
+    pub fn load(path: Option<&Path>) -> Result<Self> {
+        let (path, required) = match path {
+            Some(p) => (Some(p.to_path_buf()), true),
+            None => (Self::default_path(), false),
+        };
+        let Some(path) = path else { return Ok(Self::default()) };
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !required => {
+                return Ok(Self::default());
+            }
+            Err(e) => return Err(Error::io(format!("reading {}", path.display()), e)),
+        };
+        let settings: Self = toml::from_str(&text)
+            .map_err(|e| Error::Config(format!("{}: {e}", path.display())))?;
+        settings.validate()?;
+        Ok(settings)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        let r = &self.recording;
+        if !(1..=32).contains(&r.segment_concurrency) {
+            return Err(Error::Config("recording.segment_concurrency must be 1..=32".into()));
+        }
+        if r.max_retries > 100 {
+            return Err(Error::Config("recording.max_retries must be <= 100".into()));
+        }
+        let n = &self.network;
+        if n.connect_timeout_seconds == 0 || n.request_timeout_seconds == 0 {
+            return Err(Error::Config("network timeouts must be > 0".into()));
+        }
+        if n.max_playlist_bytes < 1024 || n.max_segment_bytes < 1024 {
+            return Err(Error::Config("network size limits are too small".into()));
+        }
+        if r.live_edge == Some(0) {
+            return Err(Error::Config("recording.live_edge must be at least 1".into()));
+        }
+        self.storage
+            .min_free_bytes()
+            .map_err(|_| Error::Config(format!("invalid storage.min_free_space `{}`", self.storage.min_free_space)))?;
+        self.youtube.chunk_bytes().map_err(|e| match e {
+            Error::Config(m) => Error::Config(m),
+            _ => Error::Config(format!("invalid youtube.chunk_size `{}`", self.youtube.chunk_size)),
+        })?;
+        if self.youtube.category_id.is_empty() || !self.youtube.category_id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Error::Config("youtube.category_id must be a numeric YouTube category id".into()));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_readme_example() {
+        let text = r#"
+[general]
+output_directory = "./recordings"
+log_level = "info"
+
+[recording]
+default_quality = "best"
+container = "ts"
+segment_concurrency = 3
+max_retries = 8
+
+[network]
+connect_timeout_seconds = 15
+request_timeout_seconds = 60
+max_retry_delay_seconds = 30
+
+[storage]
+preserve_segments = true
+verify_checksums = true
+resume_interrupted_recordings = true
+"#;
+        let s: Settings = toml::from_str(text).unwrap();
+        s.validate().unwrap();
+        assert_eq!(s.recording.container, ContainerPreference::Ts);
+        assert_eq!(s.network.max_retry_delay_seconds, 30);
+    }
+
+    #[test]
+    fn rejects_unknown_keys_and_bad_values() {
+        assert!(toml::from_str::<Settings>("[general]\nbogus = 1").is_err());
+        let mut s = Settings::default();
+        s.recording.segment_concurrency = 0;
+        assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn youtube_section_parses_and_validates() {
+        let s: Settings = toml::from_str("[youtube]
+privacy = \"unlisted\"
+chunk_size = \"5MB\"
+tags = [\"kick\"]").unwrap();
+        s.validate().unwrap();
+        assert_eq!(s.youtube.privacy, Privacy::Unlisted);
+        // 5 MB rounds up to the next 256 KiB multiple.
+        assert_eq!(s.youtube.chunk_bytes().unwrap(), 5_242_880);
+        assert_eq!(s.youtube.chunk_bytes().unwrap() % UPLOAD_CHUNK_ALIGN, 0);
+        let mut bad = Settings::default();
+        bad.youtube.chunk_size = "1KiB".into();
+        assert!(bad.validate().is_err());
+        bad = Settings::default();
+        bad.youtube.category_id = "gaming".into();
+        assert!(bad.validate().is_err());
+        assert!(toml::from_str::<Settings>("[youtube]
+privacy = \"secret\"").is_err());
+        assert_eq!("Public".parse::<Privacy>().unwrap(), Privacy::Public);
+    }
+}

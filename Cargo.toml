@@ -1,0 +1,54 @@
+[workspace]
+resolver = "3"
+members = ["crates/kickcapture-core", "crates/kickcapture-youtube", "crates/kickcapture-cli"]
+
+[workspace.package]
+version = "0.5.0"
+edition = "2024"
+rust-version = "1.88"
+authors = ["KickCapture contributors"]
+
+[workspace.dependencies]
+kickcapture-core = { path = "crates/kickcapture-core" }
+kickcapture-youtube = { path = "crates/kickcapture-youtube" }
+tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "time", "signal", "net"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "stream"] }
+futures = { version = "0.3.31", default-features = false, features = ["std"] }
+bytes = "1.10"
+url = { version = "2.5", features = ["serde"] }
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.140"
+toml = { version = "1.1", default-features = false, features = ["parse", "display", "serde"] }
+thiserror = "2.0"
+anyhow = "1.0"
+async-trait = "0.1.88"
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.19", features = ["env-filter", "fmt"] }
+blake3 = "1.8"
+fastrand = "2.3"
+chrono = { version = "0.4.41", default-features = false, features = ["clock", "serde", "std"] }
+clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
+indicatif = "0.18"
+dirs = "6.0"
+tempfile = "3.20"
+fs4 = { version = "0.13", default-features = false }
+base64 = "0.23"
+# Already linked through rustls; used directly for PKCE (SHA-256, CSPRNG).
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.dev.build-override]
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
