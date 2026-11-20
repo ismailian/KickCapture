@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod args;
+mod clips;
 mod commands;
 mod logging;
 mod ui;
@@ -42,12 +43,13 @@ fn main() -> ExitCode {
     let config_path = cli.config.clone();
     let result = runtime.block_on(async move {
         match cli.command {
-            Command::Record(args) => commands::record(settings, args, banner, config_path).await,
+            Command::Record(args) => commands::record(settings, args, banner).await,
             Command::Qualities(args) => commands::qualities(settings, args).await,
-            Command::Watch(args) => watch::watch(settings, args, banner, config_path).await,
+            Command::Watch(args) => watch::watch(settings, args, banner).await,
             Command::Inspect(args) => commands::inspect_cmd(args).await,
             Command::Recover(args) => commands::recover(settings, args, banner).await,
-            Command::Upload(args) => youtube::upload_cmd(settings, config_path, args).await,
+            Command::Clips(args) => clips::clips_cmd(args).await,
+            Command::Publish(args) => youtube::publish_cmd(settings, config_path, args).await,
             Command::Youtube(cmd) => youtube::youtube_cmd(settings, config_path, cmd).await,
             Command::Config(cmd) => commands::config_cmd(config_path, cmd),
         }

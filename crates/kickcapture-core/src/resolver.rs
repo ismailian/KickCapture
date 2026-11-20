@@ -32,6 +32,11 @@ pub trait StreamResolver: Send + Sync + fmt::Debug {
     /// Value persisted for `recover`: the channel slug for Kick; raw URLs are
     /// credentials and are never persisted.
     fn persistable_input(&self) -> Option<String>;
+
+    /// Chat that can be recorded alongside the video (Kick channels).
+    fn chat_source(&self) -> Option<crate::kick::chat::ChatSource> {
+        None
+    }
 }
 
 /// Result of a resolution. Contains credentials (signed URLs, headers), so

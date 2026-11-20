@@ -26,6 +26,7 @@ use crate::{
     error::Disposition,
     hls::{InitSection, MediaPlaylist, MediaType, parse_media_playlist},
     http::HttpClient,
+    kick::chat,
     monitor::{Metrics, unix_ms},
     recovery::RecoveredSession,
     resolver::{ResolvedStream, StreamResolver},
@@ -387,6 +388,18 @@ impl Recorder {
             offline_grace: Duration::from_secs(settings.recording.offline_grace_seconds),
         };
         let poll_handle = tokio::spawn(poller.run());
+        // Chat is best effort and independent: it never affects the capture.
+        let chat_cancel = CancellationToken::new();
+        let chat_handle = match self.resolver.chat_source() {
+            Some(source) if settings.recording.capture_chat => Some(tokio::spawn(chat::capture_chat(
+                self.http.clone(),
+                source,
+                cap.fin.layout.root().join(chat::CHAT_FILE),
+                Arc::clone(&self.metrics),
+                chat_cancel.clone(),
+            ))),
+            _ => None,
+        };
 
         let end = cap.event_loop(connected.playlist, rx, &cancel).await;
         poll_cancel.cancel();
@@ -398,6 +411,10 @@ impl Recorder {
             Some(fatal) => fatal,
             None => end,
         };
+        chat_cancel.cancel();
+        if let Some(h) = chat_handle {
+            let _ = tokio::time::timeout(Duration::from_secs(5), h).await;
+        }
         let assemble = cap.opts.assemble;
         let leftovers = cap.tracker.finish();
         if let Err(e) = cap.flush_live(true).await {

@@ -66,6 +66,9 @@ pub struct RecordingSettings {
     /// Start this many segments behind the live edge. `None` captures the
     /// whole backlog the playlist still offers (usually ~30 s on Kick).
     pub live_edge: Option<u32>,
+    /// Record the channel's chat into `chat.ndjson` (Kick channels only).
+    /// Clip detection uses it to find the moments viewers reacted to.
+    pub capture_chat: bool,
 }
 
 impl Default for RecordingSettings {
@@ -80,6 +83,7 @@ impl Default for RecordingSettings {
             shutdown_grace_seconds: 20,
             offline_grace_seconds: 90,
             live_edge: None,
+            capture_chat: true,
         }
     }
 }
@@ -199,7 +203,8 @@ impl std::str::FromStr for Privacy {
     }
 }
 
-/// YouTube publishing (`kickcapture upload`, `record --upload`).
+/// YouTube publishing. Publishing is always started by you
+/// (`kickcapture publish <recording or clip>`), never automatically.
 ///
 /// Uploading needs an OAuth client of type "Desktop app" from your own
 /// Google Cloud project with the YouTube Data API v3 enabled. The client id
@@ -210,14 +215,15 @@ impl std::str::FromStr for Privacy {
 pub struct YoutubeSettings {
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
-    /// Upload every finished recording made by `record` / `watch`.
-    pub auto_upload: bool,
     /// Also upload recordings with missing segments or that were interrupted.
     pub upload_incomplete: bool,
     pub privacy: Privacy,
     /// Placeholders: `{channel}`, `{title}`, `{category}`, `{date}`, `{time}`.
     pub title_template: String,
     pub description_template: String,
+    /// Templates for clips (`{clip}` is the clip number, e.g. `03`).
+    pub clip_title_template: String,
+    pub clip_description_template: String,
     pub tags: Vec<String>,
     /// YouTube video category (20 = Gaming, 22 = People & Blogs, 24 = Entertainment).
     pub category_id: String,
@@ -233,13 +239,15 @@ impl Default for YoutubeSettings {
         Self {
             client_id: None,
             client_secret: None,
-            auto_upload: false,
             upload_incomplete: false,
             privacy: Privacy::Private,
             title_template: "{channel} - {title} ({date})".into(),
             description_template: "Livestream by {channel}, recorded on {date} at {time} UTC.
 Category: {category}"
                 .into(),
+            clip_title_template: "{channel} - {title} (clip {clip})".into(),
+            clip_description_template: "Clip from {channel}'s livestream on {date}.
+Category: {category}".into(),
             tags: Vec::new(),
             category_id: "20".into(),
             made_for_kids: false,

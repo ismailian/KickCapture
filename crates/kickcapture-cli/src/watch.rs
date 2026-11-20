@@ -3,7 +3,6 @@
 //! record -> back to waiting); one channel's failure never stops the others.
 
 use std::{
-    path::PathBuf,
     process::ExitCode,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -19,28 +18,20 @@ use kickcapture_core::{
     resolver::{StreamResolver, resolver_for_input},
     util::{format_bytes, format_hms, parse_duration, secs_f64},
 };
-use kickcapture_youtube::{Error as YtError, PublishedVideo};
-use tokio::{sync::mpsc, task::JoinSet};
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     args::WatchArgs,
     commands::{apply_flags, exit, install_ctrl_c},
     ui::{self, ChannelPhase, ChannelState},
-    youtube::AutoUpload,
 };
 
 const MIN_INTERVAL: Duration = Duration::from_secs(10);
 
-pub async fn watch(
-    settings: Settings,
-    args: WatchArgs,
-    show_banner: bool,
-    config_path: Option<PathBuf>,
-) -> Result<ExitCode> {
+pub async fn watch(settings: Settings, args: WatchArgs, show_banner: bool) -> Result<ExitCode> {
     let mut settings = settings;
     let opts = apply_flags(&mut settings, &args.flags)?;
-    let upload = AutoUpload::prepare(&settings, config_path.as_deref(), args.flags.upload).await?;
     let interval = parse_duration(&args.interval)?;
     if interval < MIN_INTERVAL {
         bail!("--interval must be at least {}s", MIN_INTERVAL.as_secs());
@@ -66,13 +57,6 @@ pub async fn watch(
     let states: Vec<(String, Arc<Mutex<ChannelState>>)> =
         resolvers.iter().map(|r| (r.channel().to_owned(), ChannelState::new())).collect();
     let display = ui::WatchDisplay::start(states.clone());
-    let (upload_tx, upload_worker) = match upload {
-        Some(u) => {
-            let (tx, rx) = mpsc::unbounded_channel();
-            (Some(tx), Some(tokio::spawn(upload_worker(u, rx, cancel.clone()))))
-        }
-        None => (None, None),
-    };
 
     let mut tasks = JoinSet::new();
     for (i, (resolver, (_, state))) in resolvers.into_iter().zip(&states).enumerate() {
@@ -86,7 +70,6 @@ pub async fn watch(
             cancel: cancel.clone(),
             // Spread the first checks so channels are not polled in a burst.
             initial_delay: Duration::from_millis(750 * i as u64),
-            uploads: upload_tx.clone(),
         };
         tasks.spawn(ctx.run());
     }
@@ -97,13 +80,6 @@ pub async fn watch(
             Err(e) => tracing::error!("channel task failed: {e}"),
         }
     }
-    // Every channel is done: let the uploader finish its queue (it stops
-    // early on Ctrl+C).
-    drop(upload_tx);
-    let uploads = match upload_worker {
-        Some(w) => w.await.unwrap_or_default(),
-        None => UploadSummary::default(),
-    };
     display.finish().await;
 
     if reports.is_empty() {
@@ -121,75 +97,8 @@ pub async fn watch(
             r.dir.display()
         );
     }
-    for v in &uploads.published {
-        eprintln!(" Published:     {} -> {}", v.0.display(), v.1.url);
-    }
-    for (dir, why) in &uploads.failed {
-        eprintln!(" Not uploaded:  {} ({why})", dir.display());
-    }
-    if !uploads.pending.is_empty() {
-        eprintln!(" Not uploaded yet (resume with `kickcapture upload <dir>`):");
-        for dir in &uploads.pending {
-            eprintln!("   {}", dir.display());
-        }
-    }
     let all_complete = reports.iter().all(|r| r.status == RecordingStatus::Completed);
-    Ok(ExitCode::from(if !all_complete {
-        exit::INCOMPLETE
-    } else if !uploads.failed.is_empty() {
-        exit::UPLOAD_FAILED
-    } else {
-        exit::OK
-    }))
-}
-
-#[derive(Debug, Default)]
-struct UploadSummary {
-    published: Vec<(PathBuf, PublishedVideo)>,
-    /// Recordings that cannot or could not be published, with the reason.
-    failed: Vec<(PathBuf, String)>,
-    /// Queued or interrupted when watching stopped.
-    pending: Vec<PathBuf>,
-}
-
-/// Publishes finished recordings one at a time, in the background, so an
-/// upload never delays the next capture.
-async fn upload_worker(
-    upload: AutoUpload,
-    mut queue: mpsc::UnboundedReceiver<PathBuf>,
-    cancel: CancellationToken,
-) -> UploadSummary {
-    let mut summary = UploadSummary::default();
-    loop {
-        let dir = tokio::select! {
-            biased;
-            () = cancel.cancelled() => break,
-            d = queue.recv() => match d {
-                Some(d) => d,
-                None => break,
-            },
-        };
-        match upload.run_quiet(&dir, &cancel).await {
-            Ok(videos) => {
-                for v in videos {
-                    tracing::info!(dir = %dir.display(), url = %v.url, "published to YouTube");
-                    summary.published.push((dir.clone(), v));
-                }
-            }
-            Err(YtError::Cancelled) => {
-                summary.pending.push(dir);
-                break;
-            }
-            Err(e) => {
-                tracing::warn!(dir = %dir.display(), error = %e, "YouTube upload failed");
-                summary.failed.push((dir, e.to_string()));
-            }
-        }
-    }
-    while let Ok(dir) = queue.try_recv() {
-        summary.pending.push(dir);
-    }
-    summary
+    Ok(ExitCode::from(if all_complete { exit::OK } else { exit::INCOMPLETE }))
 }
 
 struct ChannelLoop {
@@ -201,8 +110,6 @@ struct ChannelLoop {
     state: Arc<Mutex<ChannelState>>,
     cancel: CancellationToken,
     initial_delay: Duration,
-    /// Finished recordings go here when uploads are enabled.
-    uploads: Option<mpsc::UnboundedSender<PathBuf>>,
 }
 
 /// What a channel loop does after one check / recording.
@@ -311,11 +218,6 @@ impl ChannelLoop {
                     },
                     _ => Next::Wait("stream ended".into()),
                 };
-                if let Some(tx) = &self.uploads
-                    && report.status != RecordingStatus::Failed
-                {
-                    let _ = tx.send(report.dir.clone());
-                }
                 reports.push(report);
                 next
             }

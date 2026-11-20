@@ -59,6 +59,8 @@ pub struct TemplateValues {
     pub category: String,
     pub date: String,
     pub time: String,
+    /// Clip number (`01`); empty for whole recordings.
+    pub clip: String,
 }
 
 impl TemplateValues {
@@ -70,6 +72,7 @@ impl TemplateValues {
             category: m.category.clone().unwrap_or_else(|| "Unknown".into()),
             date: started.map(|t| t.format("%Y-%m-%d").to_string()).unwrap_or_default(),
             time: started.map(|t| t.format("%H:%M").to_string()).unwrap_or_default(),
+            clip: String::new(),
         }
     }
 
@@ -88,6 +91,7 @@ impl TemplateValues {
                     "category" => &self.category,
                     "date" => &self.date,
                     "time" => &self.time,
+                    "clip" => &self.clip,
                     _ => return None,
                 };
                 Some((v, close))
@@ -195,6 +199,7 @@ mod tests {
             category: "Just Chatting".into(),
             date: "2026-11-20".into(),
             time: "18:30".into(),
+            clip: "03".into(),
         }
     }
 
@@ -203,6 +208,7 @@ mod tests {
         let v = values();
         assert_eq!(v.render("{channel} - {title} ({date})"), "xqc - {date} <b>chill</b> (2026-11-20)");
         assert_eq!(v.render("{unknown} {channel"), "{unknown} {channel");
+        assert_eq!(v.render("clip {clip}"), "clip 03");
         assert_eq!(v.render("{{channel}}"), "{xqc}");
         assert_eq!(v.render(""), "");
     }

@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/kickcapture-core", "crates/kickcapture-youtube", "crates/kickcapture-cli"]
+members = ["crates/kickcapture-core", "crates/kickcapture-youtube", "crates/kickcapture-clips", "crates/kickcapture-cli"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.88"
 authors = ["KickCapture contributors"]
@@ -11,6 +11,7 @@ authors = ["KickCapture contributors"]
 [workspace.dependencies]
 kickcapture-core = { path = "crates/kickcapture-core" }
 kickcapture-youtube = { path = "crates/kickcapture-youtube" }
+kickcapture-clips = { path = "crates/kickcapture-clips" }
 tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "time", "signal", "net"] }
 tokio-util = { version = "0.7.20", features = ["rt"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "stream"] }
@@ -34,6 +35,10 @@ dirs = "6.0"
 tempfile = "3.20"
 fs4 = { version = "0.13", default-features = false }
 base64 = "0.23"
+# Pure-Rust AAC decoding for clip detection (no FFmpeg).
+symphonia = { version = "0.5", default-features = false, features = ["aac"] }
+# Kick chat (Centrifugo websocket); same rustls stack as reqwest.
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 # Already linked through rustls; used directly for PKCE (SHA-256, CSPRNG).
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
 

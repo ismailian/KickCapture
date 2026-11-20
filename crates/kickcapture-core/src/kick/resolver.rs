@@ -150,4 +150,18 @@ impl StreamResolver for KickResolver {
     fn persistable_input(&self) -> Option<String> {
         Some(self.channel.clone())
     }
+
+    fn chat_source(&self) -> Option<super::chat::ChatSource> {
+        let endpoints = if self.api_base.as_str() == KICK_API_BASE {
+            super::chat::ChatEndpoints::default()
+        } else {
+            // A test / mirror origin serves the realtime API under `realtime/`.
+            super::chat::ChatEndpoints {
+                channel_api: self.api_base.clone(),
+                realtime_api: self.api_base.join("realtime/").ok()?,
+                origin: self.api_base.as_str().trim_end_matches('/').to_owned(),
+            }
+        };
+        Some(super::chat::ChatSource { channel: self.channel.clone(), endpoints })
+    }
 }

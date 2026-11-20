@@ -47,8 +47,10 @@ pub enum Command {
     Inspect(InspectArgs),
     /// Repair, resume and finalize an interrupted recording.
     Recover(RecoverArgs),
-    /// Publish a finished recording to YouTube (resumes interrupted uploads).
-    Upload(UploadArgs),
+    /// Find highlight moments in a recording and cut them into clips/.
+    Clips(ClipsArgs),
+    /// Upload a recording or clips you reviewed to YouTube (resumable).
+    Publish(PublishArgs),
     /// Sign in to or out of YouTube.
     #[command(subcommand)]
     Youtube(YoutubeCommand),
@@ -109,10 +111,9 @@ pub struct RecordingFlags {
     #[arg(long)]
     pub delete_segments: bool,
 
-    /// Upload each finished recording to YouTube (same as
-    /// `youtube.auto_upload = true`; sign in first with `kickcapture youtube login`).
+    /// Do not record the channel's chat (chat.ndjson, used for clip detection).
     #[arg(long)]
-    pub upload: bool,
+    pub no_chat: bool,
 }
 
 #[derive(Debug, Args)]
@@ -172,11 +173,51 @@ pub struct RecoverArgs {
 }
 
 #[derive(Debug, Args)]
-pub struct UploadArgs {
+pub struct ClipsArgs {
     /// Recording directory (recordings/<channel>/<timestamp>).
     pub dir: PathBuf,
 
-    /// Video title; may use {channel}, {title}, {category}, {date}, {time}.
+    /// Only list the clips already made.
+    #[arg(long)]
+    pub list: bool,
+
+    /// Replace existing clips (by default they are kept, since you may have reviewed them).
+    #[arg(long)]
+    pub force: bool,
+
+    /// At most this many clips (default: about 6 per hour, at least 3).
+    #[arg(long, value_name = "N")]
+    pub max: Option<usize>,
+
+    /// Minimum score 0-6 (default 2: clearly above normal; lower finds more).
+    #[arg(long, value_name = "SCORE")]
+    pub min_score: Option<f32>,
+
+    /// Minimum distance between two clips, e.g. `60s`.
+    #[arg(long, value_name = "DURATION", default_value = "60s")]
+    pub min_gap: String,
+
+    /// Footage kept before the moment, e.g. `20s` (the setup).
+    #[arg(long, value_name = "DURATION", default_value = "20s")]
+    pub before: String,
+
+    /// Footage kept after the moment, e.g. `10s`.
+    #[arg(long, value_name = "DURATION", default_value = "10s")]
+    pub after: String,
+
+    /// How long after a moment chat reacts (stream delay + reading), e.g. `6s`.
+    #[arg(long, value_name = "DURATION", default_value = "6s")]
+    pub chat_lag: String,
+}
+
+#[derive(Debug, Args)]
+pub struct PublishArgs {
+    /// Clip directories (recordings/.../clips/03) and/or recording
+    /// directories (the whole recording).
+    #[arg(required = true, num_args = 1..)]
+    pub paths: Vec<PathBuf>,
+
+    /// Video title; may use {channel}, {title}, {category}, {date}, {time}, {clip}.
     #[arg(long, value_name = "TEXT")]
     pub title: Option<String>,
 

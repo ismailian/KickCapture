@@ -255,6 +255,9 @@ fn render(v: &RecorderView, s: &MetricsSnapshot, rate_bps: f64) -> String {
     let _ = writeln!(out, " Downloaded:    {}", format_bytes(s.recorded_bytes));
     let _ = writeln!(out, " Segments:      {}", s.segments_downloaded);
     let _ = writeln!(out, " Missing:       {}", s.segments_missing);
+    if s.chat_messages > 0 {
+        let _ = writeln!(out, " Chat:          {} messages", s.chat_messages);
+    }
     if s.retries > 0 || s.segments_failed > 0 {
         let _ = writeln!(out, " Retries:       {} ({} failed attempts)", s.retries, s.segments_failed);
     }

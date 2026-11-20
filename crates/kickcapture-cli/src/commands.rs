@@ -19,7 +19,6 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     args::{ConfigCommand, InspectArgs, RecordArgs, RecordingFlags, RecoverArgs, SourceArgs},
     logging, ui,
-    youtube::AutoUpload,
 };
 
 /// Process exit codes.
@@ -29,21 +28,15 @@ pub mod exit {
     /// Finished, but the recording is incomplete (gaps / interrupted).
     pub const INCOMPLETE: u8 = 2;
     pub const OFFLINE: u8 = 3;
-    /// The recording is fine but publishing it to YouTube failed.
-    pub const UPLOAD_FAILED: u8 = 4;
     pub const INTERRUPTED_BY_USER: u8 = 130;
 }
 
-fn exit_code_for(report: &RecordingReport) -> u8 {
-    match report.status {
+fn exit_for(report: &RecordingReport) -> ExitCode {
+    ExitCode::from(match report.status {
         RecordingStatus::Completed => exit::OK,
         RecordingStatus::Failed => exit::ERROR,
         _ => exit::INCOMPLETE,
-    }
-}
-
-fn exit_for(report: &RecordingReport) -> ExitCode {
-    ExitCode::from(exit_code_for(report))
+    })
 }
 
 /// Resolves on the next stop request: Ctrl+C everywhere, plus SIGTERM and
@@ -102,6 +95,9 @@ pub fn apply_flags(settings: &mut Settings, flags: &RecordingFlags) -> Result<Re
     if flags.delete_segments {
         settings.storage.preserve_segments = false;
     }
+    if flags.no_chat {
+        settings.recording.capture_chat = false;
+    }
     settings.validate()?;
     Ok(RecordOptions {
         quality: flags.quality.clone().unwrap_or_else(|| settings.recording.default_quality.clone()),
@@ -125,15 +121,9 @@ pub fn is_offline(e: &Error) -> bool {
     matches!(e, Error::ChannelOffline(_) | Error::ChannelNotFound(_))
 }
 
-pub async fn record(
-    settings: Settings,
-    args: RecordArgs,
-    show_banner: bool,
-    config_path: Option<PathBuf>,
-) -> Result<ExitCode> {
+pub async fn record(settings: Settings, args: RecordArgs, show_banner: bool) -> Result<ExitCode> {
     let mut settings = settings;
     let opts = apply_flags(&mut settings, &args.flags)?;
-    let upload = AutoUpload::prepare(&settings, config_path.as_deref(), args.flags.upload).await?;
     if show_banner {
         ui::banner();
     }
@@ -144,21 +134,12 @@ pub async fn record(
     install_ctrl_c(cancel.clone());
 
     let display = ui::LiveDisplay::start(recorder.subscribe(), Arc::clone(recorder.metrics()));
-    let result = recorder.record(opts, cancel.clone()).await;
+    let result = recorder.record(opts, cancel).await;
     display.finish().await;
     match result {
         Ok(report) => {
             ui::print_report(&report);
-            let mut code = exit_code_for(&report);
-            if let Some(upload) = &upload {
-                // Ctrl+C is the normal way to end `record`; the upload still
-                // runs, and a further Ctrl+C force-quits (it can be resumed).
-                let upload_cancel = if cancel.is_cancelled() { CancellationToken::new() } else { cancel };
-                if !upload.run_interactive(&report.dir, &upload_cancel).await && code == exit::OK {
-                    code = exit::UPLOAD_FAILED;
-                }
-            }
-            Ok(ExitCode::from(code))
+            Ok(exit_for(&report))
         }
         Err(e) if is_offline(&e) => {
             eprintln!(" {}", friendly(e));

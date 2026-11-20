@@ -2,7 +2,7 @@ KickCapture
 
 «A native Rust CLI application for capturing Kick livestreams directly from their HLS delivery streams and saving them locally without screen recording, transcoding, or external media executables.»
 
-Project status: MVP + monitoring + live assembly + Linux build + YouTube publishing implemented (v0.5.0)
+Project status: MVP + monitoring + live assembly + Linux build + YouTube publishing + chat capture + clip detection implemented (v0.6.0)
 Language: Rust
 
 ---
@@ -37,10 +37,12 @@ Quick start
     kickcapture inspect --verify recordings/xqc/2026-11-19_18-30-00   # re-hash every segment
     kickcapture recover recordings/xqc/2026-11-19_18-30-00
     kickcapture config init | path | show         # create / locate / print the configuration
+    kickcapture clips recordings/xqc/2026-11-19_18-30-00          # find highlights -> clips/01, 02, ...
+    kickcapture clips recordings/xqc/2026-11-19_18-30-00 --list   # show them again
     kickcapture youtube login                     # sign in to YouTube once (browser); also: logout, status
-    kickcapture upload recordings/xqc/2026-11-19_18-30-00 --privacy unlisted
-    kickcapture upload <dir> --title "{channel}: {title}" --tags kick,xqc --publish-at 2026-11-22T18:00:00Z
-    kickcapture record xqc --upload               # record, then publish (also: watch --upload)
+    kickcapture publish recordings/xqc/2026-11-19_18-30-00/clips/03 --privacy unlisted
+    kickcapture publish <clip dir> <clip dir> --title "{channel}: {title} #{clip}" --tags kick,xqc
+    kickcapture publish recordings/xqc/2026-11-19_18-30-00 --publish-at 2026-11-22T18:00:00Z   # whole recording
 
 Optional config keys not printed by `config show` when unset: `recording.live_edge = 3`,
 `network.user_agent = "..."`. Stop requests: Ctrl+C everywhere, SIGTERM/SIGHUP on Linux/macOS.
@@ -59,8 +61,37 @@ without losing or duplicating segments. A disk error is never retried as a netwo
 recording ends as failed, and `recover` later resumes it, re-fetching segments that were lost to
 the disk error if the source still lists them.
 
-YouTube publishing (crate `kickcapture-youtube`): every verified output of a finished recording is
-uploaded as one video (multi-part fMP4 recordings get "(part n/m)" titles).
+Chat capture (on by default for Kick channels, `--no-chat` / `recording.capture_chat = false`): the
+channel's chat is recorded next to the video as `chat.ndjson`, through the same anonymous realtime
+connection a logged-out kick.com viewer uses (Centrifugo websocket, chatroom `chatrooms.<id>.v2`).
+Each line is a message (Kick's server time + local receive time, user name, text) or a connection
+status change, so a chat outage is never mistaken for a quiet chat. It reconnects with backoff,
+renews its guest token before expiry, drops duplicate messages, and never affects the recording.
+
+Clips (crate `kickcapture-clips`, `kickcapture clips <dir>`): finds highlight moments and cuts them,
+for you to review; nothing is published automatically.
+- Audio: the AAC track is demuxed from recording.ts and decoded in pure Rust (symphonia), giving
+  the loudness of every half second. "Loud" is relative: the excess over the rolling median of the
+  surrounding +-2 minutes, divided by its typical spread, so a quiet and a loud streamer both work.
+- Chat: messages per half second (laughing / hype emotes like KEKW, LUL, "clip it" count 1.5x), on
+  the video timeline via each segment's EXT-X-PROGRAM-DATE-TIME, shifted back by `--chat-lag`
+  (default 6 s: stream delay + reading time), compared with chat's own rolling baseline. Stretches
+  where chat was not captured count as "no data", not as quiet.
+- Scores are softly capped per signal and combined (a moment both loud and chatty ranks highest);
+  the strongest peaks at least `--min-gap` apart (default 60 s) win, about six per hour by default.
+- Each clip keeps `--before` 20 s of setup and `--after` 10 s, rounded out to whole segments, and
+  is copied byte for byte from recording.ts: lossless, instant, and it plays from its first frame
+  (Kick segments start on a keyframe). Cut precision is one segment (2-4 s depending on the channel).
+- Output: `clips/NN/clip.ts` plus `clip.json` (time in the stream, wall-clock time, score, loudness
+  excess, chat ratio, the chat's top words and a sample of messages) and `clips/index.json`.
+  Re-running refuses to overwrite clips you may have reviewed unless `--force`.
+- Not yet: transcription (Whisper) to snap cuts to sentence boundaries, and FFmpeg rendering
+  (burned-in captions, 9:16). See docs/clipping-plan.md.
+
+YouTube publishing (crate `kickcapture-youtube`, `kickcapture publish <path>...`) is always started by
+you; nothing is uploaded automatically. A path is a clip directory (`clips/NN`: its clip.ts) or a
+recording directory (every verified output becomes one video; multi-part fMP4 recordings get
+"(part n/m)" titles). Several paths are published one after another.
 - Setup, once: in Google Cloud Console create a project, enable "YouTube Data API v3", configure the
   OAuth consent screen (add yourself as a test user), and create an OAuth client of type "Desktop app".
   Put its id/secret in `[youtube] client_id` / `client_secret` (or the `KICKCAPTURE_YOUTUBE_CLIENT_ID` /
@@ -72,23 +103,22 @@ uploaded as one video (multi-part fMP4 recordings get "(part n/m)" titles).
   file (mode 0600 on Linux); `youtube logout` revokes it at Google and deletes it.
 - Uploads are resumable: chunked (`youtube.chunk_size`, default 16MiB), and after a dropped connection,
   5xx, or an expired access token the server is asked how much it has and the upload continues from
-  there. The session is saved in `<recording>/youtube.json`, so Ctrl+C, a crash or a reboot resumes
-  rather than restarts (`kickcapture upload <dir>` again). A file that was already published is not
+  there. The session is saved in `youtube.json` next to the media, so Ctrl+C, a crash or a reboot
+  resumes rather than restarts (run the same `kickcapture publish` again). A file that was already published is not
   uploaded twice unless `--force`; a file that changed since an interrupted upload starts a new one.
-- Metadata comes from templates (`youtube.title_template`, `description_template`, placeholders
-  `{channel} {title} {category} {date} {time}`), cleaned to YouTube's rules (title <= 100 chars,
+- Metadata comes from templates (`youtube.title_template` / `description_template` for recordings,
+  `clip_title_template` / `clip_description_template` for clips; placeholders
+  `{channel} {title} {category} {date} {time} {clip}`), cleaned to YouTube's rules (title <= 100 chars,
   description <= 5000 bytes, no `<`/`>`, tags <= 500 chars). Defaults: private, category 20 (Gaming),
   not made for kids, no subscriber notification. `--publish-at` schedules a private video's release.
 - Incomplete recordings (interrupted or with missing segments) are refused unless `--allow-incomplete`
-  / `youtube.upload_incomplete = true`. `record --upload` / `watch --upload` (or
-  `youtube.auto_upload = true`) check the sign-in before recording starts; `watch` uploads in the
-  background, one at a time, so uploads never delay the next capture.
+  / `youtube.upload_incomplete = true`.
 - Google limits to know about: until the Cloud app passes Google's verification, YouTube locks its
   uploads to private; while the consent screen is in "Testing" status, sign-ins expire after 7 days
   (run `youtube login` again); and each upload costs a large share of the default daily API quota.
 
 Exit codes: 0 complete, 1 error, 2 finished but incomplete (gaps / interrupted), 3 channel offline,
-4 recorded fine but the YouTube upload failed, 130 forced quit (second Ctrl+C; run `recover` afterwards).
+130 forced quit (second Ctrl+C; run `recover` afterwards).
 
 Workspace layout (implementation)
 
@@ -97,7 +127,7 @@ Workspace layout (implementation)
       error       structured errors + URL redaction (signed playback URLs never logged)
       http        pooled rustls/HTTP2 client, bounded bodies, scheme/downgrade policy
       resolver    StreamResolver trait, DirectHlsResolver, input dispatch
-      kick        channel normalization + Kick resolver (anonymous public endpoint)
+      kick        channel normalization + Kick resolver (anonymous public endpoint) + chat capture
       stream      quality naming / best / worst / explicit fallback lists
       hls         zero-copy M3U8 parser incl. EXT-X-PREFETCH, MAP, BYTERANGE, GAP, ENDLIST
       downloader  streaming-to-disk segment fetch, BLAKE3 on the fly, .part + fsync + rename,
@@ -109,6 +139,7 @@ Workspace layout (implementation)
       recovery    journal replay, checksum verification, temp cleanup, orphan adoption
       inspect     streaming TS (PCR duration, CC errors) / MP4 box analysis
       monitor     lock-free metrics
+    crates/kickcapture-clips  lib: timeline, TS audio demux + AAC decode, loudness/chat signals, cutting
     crates/kickcapture-youtube  lib: OAuth (loopback + PKCE), token store, resumable uploads, metadata
     crates/kickcapture-cli    binary: clap commands, in-place progress display, logging
 

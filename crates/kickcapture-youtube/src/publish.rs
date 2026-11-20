@@ -1,7 +1,8 @@
-//! Publishing a recording directory: every verified output file becomes one
-//! YouTube video. Progress lives in `<recording>/youtube.json`, so an
-//! interrupted upload resumes where it stopped and a finished one is never
-//! uploaded twice (unless forced).
+//! Publishing, always started by the user: a recording directory (every
+//! verified output file becomes one video) or a clip directory. Progress
+//! lives in `youtube.json` next to the media, so an interrupted upload
+//! resumes where it stopped and a finished one is never uploaded twice
+//! (unless forced).
 
 use std::{
     path::{Path, PathBuf},
@@ -66,6 +67,38 @@ impl PublishOptions {
             },
         })
     }
+
+    /// Same, with the clip title / description templates.
+    pub fn for_clips(s: &YoutubeSettings) -> Result<Self> {
+        Ok(Self {
+            title_template: s.clip_title_template.clone(),
+            description_template: s.clip_description_template.clone(),
+            ..Self::from_settings(s)?
+        })
+    }
+}
+
+/// What to upload: files of one directory plus the values for the
+/// title / description templates.
+#[derive(Debug, Clone)]
+pub struct PublishItem {
+    pub dir: PathBuf,
+    pub files: Vec<String>,
+    pub values: TemplateValues,
+    pub recorded_at: Option<DateTime<Utc>>,
+}
+
+impl PublishItem {
+    /// A single file in `dir` (a clip).
+    pub fn single(dir: &Path, file: &str, values: TemplateValues, recorded_at: Option<DateTime<Utc>>) -> Result<Self> {
+        if Path::new(file).file_name().and_then(|n| n.to_str()) != Some(file) {
+            return Err(Error::Recording(format!("invalid file name `{file}`")));
+        }
+        if !dir.join(file).is_file() {
+            return Err(Error::Recording(format!("{} does not exist", dir.join(file).display())));
+        }
+        Ok(Self { dir: dir.to_path_buf(), files: vec![file.to_owned()], values, recorded_at })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,9 +161,9 @@ impl Publisher {
         &self.creds
     }
 
-    /// Checks that `dir` can be published and lists the files that would be
-    /// uploaded, without contacting YouTube.
-    pub fn plan(dir: &Path, opts: &PublishOptions) -> Result<(Manifest, Vec<String>)> {
+    /// Checks that the recording in `dir` can be published, without
+    /// contacting YouTube.
+    pub fn plan_recording(dir: &Path, opts: &PublishOptions) -> Result<PublishItem> {
         let path = dir.join(MANIFEST_FILE);
         if !path.is_file() {
             return Err(Error::Recording(format!("{} is not a KickCapture recording (no {MANIFEST_FILE})", dir.display())));
@@ -169,21 +202,20 @@ impl Publisher {
                 return Err(Error::Recording(format!("invalid output name `{f}` in the manifest")));
             }
         }
-        Ok((m, files))
+        Ok(PublishItem { dir: dir.to_path_buf(), values: TemplateValues::from_manifest(&m), recorded_at: m.started_at, files })
     }
 
-    /// Publishes every output file of the recording in `dir`.
+    /// Uploads every file of `item`, one video each.
     pub async fn publish(
         &self,
-        dir: &Path,
+        item: &PublishItem,
         opts: &PublishOptions,
         on_progress: &(dyn Fn(Progress<'_>) + Send + Sync),
         cancel: &CancellationToken,
     ) -> Result<Vec<PublishedVideo>> {
-        let (manifest, files) = Self::plan(dir, opts)?;
+        let (dir, files, values) = (&item.dir, &item.files, &item.values);
         let state_path = dir.join(STATE_FILE);
         let state = Mutex::new(load_state(&state_path)?);
-        let values = TemplateValues::from_manifest(&manifest);
         let base_title = clean_title(&values.render(&opts.title_template));
         let description = clean_description(&values.render(&opts.description_template));
         let tags = clean_tags(opts.tags.iter().map(String::as_str));
@@ -227,7 +259,7 @@ impl Publisher {
                 category_id: opts.category_id.clone(),
                 privacy: opts.privacy,
                 made_for_kids: opts.made_for_kids,
-                recorded_at: manifest.started_at,
+                recorded_at: item.recorded_at,
                 publish_at: opts.publish_at,
             };
             let observer = Observer {

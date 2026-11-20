@@ -1,25 +1,26 @@
-//! `kickcapture youtube ...`, `kickcapture upload` and automatic uploads
-//! after `record --upload` / `watch --upload`.
+//! `kickcapture youtube ...` (sign-in) and `kickcapture publish` (always
+//! started by the user; nothing is ever uploaded automatically).
 
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
-    sync::Arc,
     time::Duration,
 };
 
 use anyhow::{Context, Result, bail};
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 use kickcapture_core::config::Settings;
+use kickcapture_clips::{CLIP_INFO, ClipInfo};
 use kickcapture_youtube::{
-    Endpoints, Error as YtError, OAuthClient, PublishOptions, PublishedVideo, Publisher, TokenStore,
+    Endpoints, Error as YtError, OAuthClient, PublishItem, PublishOptions, PublishedVideo, Publisher, TokenStore,
+    metadata::TemplateValues,
     oauth::{Credentials, LoginOptions},
     publish::Progress,
 };
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    args::{UploadArgs, YoutubeCommand},
+    args::{PublishArgs, YoutubeCommand},
     commands::{exit, install_ctrl_c},
     logging,
 };
@@ -39,13 +40,8 @@ fn oauth_client(settings: &Settings) -> Result<OAuthClient, YtError> {
     OAuthClient::new(id, secret, Endpoints::default(), settings.network.connect_timeout())
 }
 
-/// Signed-in publisher; `check` also proves the sign-in still works.
-async fn publisher(settings: &Settings, config_path: Option<&Path>, check: bool) -> Result<Publisher> {
-    let creds = Credentials::load(oauth_client(settings)?, token_store(config_path)?)?;
-    if check {
-        creds.access_token(false).await?;
-    }
-    Ok(Publisher::new(creds))
+fn publisher(settings: &Settings, config_path: Option<&Path>) -> Result<Publisher> {
+    Ok(Publisher::new(Credentials::load(oauth_client(settings)?, token_store(config_path)?)?))
 }
 
 pub async fn youtube_cmd(settings: Settings, config_path: Option<PathBuf>, cmd: YoutubeCommand) -> Result<ExitCode> {
@@ -114,9 +110,9 @@ pub async fn youtube_cmd(settings: Settings, config_path: Option<PathBuf>, cmd: 
                 }
             };
             let y = &settings.youtube;
-            println!("Auto upload:   {}", if y.auto_upload { "on" } else { "off" });
             println!("Privacy:       {}", y.privacy.as_str());
             println!("Title:         {}", y.title_template);
+            println!("Clip title:    {}", y.clip_title_template);
             let ready = client.is_some() && signed_in;
             return Ok(ExitCode::from(if ready { exit::OK } else { exit::ERROR }));
         }
@@ -124,65 +120,109 @@ pub async fn youtube_cmd(settings: Settings, config_path: Option<PathBuf>, cmd: 
     Ok(ExitCode::from(exit::OK))
 }
 
-pub async fn upload_cmd(settings: Settings, config_path: Option<PathBuf>, args: UploadArgs) -> Result<ExitCode> {
-    let mut opts = PublishOptions::from_settings(&settings.youtube)?;
-    if let Some(t) = args.title {
-        opts.title_template = t;
-    }
-    if let Some(d) = args.description {
-        opts.description_template = d;
-    }
-    if let Some(p) = &args.privacy {
-        opts.privacy = p.parse()?;
-    }
-    if let Some(t) = args.tags {
-        opts.tags = t;
-    }
-    if let Some(c) = args.category {
-        if c.is_empty() || !c.bytes().all(|b| b.is_ascii_digit()) {
-            bail!("--category must be a numeric YouTube category id");
+pub async fn publish_cmd(settings: Settings, config_path: Option<PathBuf>, args: PublishArgs) -> Result<ExitCode> {
+    let publish_at = match &args.publish_at {
+        Some(t) => {
+            let when = chrono::DateTime::parse_from_rfc3339(t)
+                .with_context(|| format!("--publish-at `{t}` is not an RFC 3339 time like 2026-11-22T18:00:00Z"))?
+                .with_timezone(&chrono::Utc);
+            if when <= chrono::Utc::now() + chrono::Duration::minutes(1) {
+                bail!("--publish-at must be in the future");
+            }
+            Some(when)
         }
-        opts.category_id = c;
+        None => None,
+    };
+    if let Some(c) = &args.category
+        && (c.is_empty() || !c.bytes().all(|b| b.is_ascii_digit()))
+    {
+        bail!("--category must be a numeric YouTube category id");
     }
-    if let Some(t) = &args.publish_at {
-        let when = chrono::DateTime::parse_from_rfc3339(t)
-            .with_context(|| format!("--publish-at `{t}` is not an RFC 3339 time like 2026-11-22T18:00:00Z"))?
-            .with_timezone(&chrono::Utc);
-        if when <= chrono::Utc::now() + chrono::Duration::minutes(1) {
-            bail!("--publish-at must be in the future");
+    let privacy = args.privacy.as_deref().map(str::parse).transpose()?;
+    // Check every path before signing in or touching the network.
+    let mut plan = Vec::with_capacity(args.paths.len());
+    for path in &args.paths {
+        let is_clip = path.join(CLIP_INFO).is_file();
+        if !is_clip && !path.join(kickcapture_core::storage::MANIFEST_FILE).is_file() {
+            bail!(
+                "{} is neither a clip (clips/NN with clip.json) nor a recording directory (with manifest.json)",
+                path.display()
+            );
         }
-        opts.publish_at = Some(when);
+        let mut opts = if is_clip {
+            PublishOptions::for_clips(&settings.youtube)?
+        } else {
+            PublishOptions::from_settings(&settings.youtube)?
+        };
+        if let Some(t) = &args.title {
+            opts.title_template.clone_from(t);
+        }
+        if let Some(d) = &args.description {
+            opts.description_template.clone_from(d);
+        }
+        if let Some(p) = privacy {
+            opts.privacy = p;
+        }
+        if let Some(t) = &args.tags {
+            opts.tags.clone_from(t);
+        }
+        if let Some(c) = &args.category {
+            opts.category_id.clone_from(c);
+        }
+        opts.allow_incomplete |= args.allow_incomplete;
+        opts.force = args.force;
+        opts.publish_at = publish_at;
+        let item = if is_clip { clip_item(path)? } else { Publisher::plan_recording(path, &opts)? };
+        plan.push((item, opts));
     }
-    opts.allow_incomplete |= args.allow_incomplete;
-    opts.force = args.force;
-    // Fail on an unusable recording before signing in or touching the network.
-    Publisher::plan(&args.dir, &opts)?;
-    let publisher = publisher(&settings, config_path.as_deref(), false).await?;
+    let publisher = publisher(&settings, config_path.as_deref())?;
     let cancel = CancellationToken::new();
     install_ctrl_c(cancel.clone());
-    match upload_with_progress(&publisher, &args.dir, &opts, &cancel).await {
-        Ok(videos) => {
-            print_published(&videos);
-            Ok(ExitCode::from(exit::OK))
+    let mut failed = 0;
+    for (item, opts) in &plan {
+        eprintln!(" Publishing {} ({})", item.dir.display(), opts.privacy.as_str());
+        match upload_with_progress(&publisher, item, opts, &cancel).await {
+            Ok(videos) => {
+                for v in &videos {
+                    let note = if v.already_published { " (already published earlier)" } else { "" };
+                    let when = opts.publish_at.map(|t| format!(", goes public {}", t.format("%Y-%m-%d %H:%M UTC"))).unwrap_or_default();
+                    eprintln!(" Published {} -> {}{note}{when}", v.file, v.url);
+                }
+            }
+            Err(YtError::Cancelled) => {
+                eprintln!(" Upload paused. Run the same command again to resume it.");
+                return Ok(ExitCode::from(exit::INTERRUPTED_BY_USER));
+            }
+            // Sign-in and quota problems affect every item: stop.
+            Err(e @ (YtError::ReauthRequired(_) | YtError::NotLoggedIn | YtError::NoClient)) => return Err(e.into()),
+            Err(e @ YtError::Api { status: 403, .. }) => return Err(e.into()),
+            Err(e) => {
+                eprintln!(" Failed: {e}");
+                failed += 1;
+            }
         }
-        Err(YtError::Cancelled) => {
-            eprintln!(" Upload paused. Run the same command again to resume it.");
-            Ok(ExitCode::from(exit::INTERRUPTED_BY_USER))
-        }
-        Err(e) => Err(e.into()),
     }
+    Ok(ExitCode::from(if failed == 0 { exit::OK } else { exit::ERROR }))
 }
 
-fn print_published(videos: &[PublishedVideo]) {
-    for v in videos {
-        let note = if v.already_published { " (already published earlier)" } else { "" };
-        eprintln!(" Published {} -> {}{note}", v.file, v.url);
-    }
+/// A clip directory (`clips/NN`) as something to publish.
+fn clip_item(dir: &Path) -> Result<PublishItem> {
+    let info = ClipInfo::load(dir)?;
+    let started = info.recording_started_at;
+    let values = TemplateValues {
+        channel: info.channel.clone(),
+        title: info.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Livestream".into()),
+        category: info.category.clone().unwrap_or_else(|| "Unknown".into()),
+        date: started.map(|t| t.format("%Y-%m-%d").to_string()).unwrap_or_default(),
+        time: info.wall_start.or(started).map(|t| t.format("%H:%M").to_string()).unwrap_or_default(),
+        clip: format!("{:02}", info.index),
+    };
+    Ok(PublishItem::single(dir, &info.file, values, info.wall_start.or(started))?)
 }
 
 async fn upload_with_progress(
     publisher: &Publisher,
-    dir: &Path,
+    item: &PublishItem,
     opts: &PublishOptions,
     cancel: &CancellationToken,
 ) -> Result<Vec<PublishedVideo>, YtError> {
@@ -203,68 +243,10 @@ async fn upload_with_progress(
         }
         bar.set_position(p.sent);
     };
-    let result = publisher.publish(dir, opts, &on_progress, cancel).await;
+    let result = publisher.publish(item, opts, &on_progress, cancel).await;
     bar.finish_and_clear();
     logging::set_active(None);
     result
-}
-
-/// Uploads after `record` / `watch`, when enabled.
-#[derive(Clone)]
-pub struct AutoUpload {
-    publisher: Arc<Publisher>,
-    opts: PublishOptions,
-}
-
-impl AutoUpload {
-    /// `None` when uploads are off. Fails early (before recording starts)
-    /// when they are on but YouTube is not set up.
-    pub async fn prepare(settings: &Settings, config_path: Option<&Path>, flag: bool) -> Result<Option<Self>> {
-        if !flag && !settings.youtube.auto_upload {
-            return Ok(None);
-        }
-        let opts = PublishOptions::from_settings(&settings.youtube)?;
-        let publisher =
-            publisher(settings, config_path, true).await.context("uploads are enabled but YouTube is not ready")?;
-        Ok(Some(Self { publisher: Arc::new(publisher), opts }))
-    }
-
-    /// Uploads one recording with a progress bar (`record`).
-    pub async fn run_interactive(&self, dir: &Path, cancel: &CancellationToken) -> bool {
-        if let Err(e) = Publisher::plan(dir, &self.opts) {
-            eprintln!(" Not uploading: {e}");
-            return false;
-        }
-        eprintln!("\n Uploading to YouTube ({}). Ctrl+C pauses; `kickcapture upload <dir>` resumes.", self.opts.privacy.as_str());
-        match upload_with_progress(&self.publisher, dir, &self.opts, cancel).await {
-            Ok(videos) => {
-                print_published(&videos);
-                true
-            }
-            Err(YtError::Cancelled) => {
-                eprintln!(" Upload paused. Resume with: kickcapture upload {}", dir.display());
-                false
-            }
-            Err(e) => {
-                eprintln!(" Upload failed: {e}\n Retry with: kickcapture upload {}", dir.display());
-                false
-            }
-        }
-    }
-
-    /// Uploads one recording without a progress bar (`watch`).
-    pub async fn run_quiet(&self, dir: &Path, cancel: &CancellationToken) -> Result<Vec<PublishedVideo>, YtError> {
-        Publisher::plan(dir, &self.opts)?;
-        tracing::info!(dir = %dir.display(), "uploading to YouTube");
-        let noop = |_: Progress<'_>| {};
-        self.publisher.publish(dir, &self.opts, &noop, cancel).await
-    }
-}
-
-impl std::fmt::Debug for AutoUpload {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AutoUpload").field("privacy", &self.opts.privacy).finish_non_exhaustive()
-    }
 }
 
 /// Opens `url` in the default browser (best effort).

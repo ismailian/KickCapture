@@ -3,6 +3,7 @@
 //! Behaviour modelled after Streamlink's Kick plugin (BSD-2-Clause,
 //! <https://github.com/streamlink/streamlink>); implemented independently.
 
+pub mod chat;
 mod channel;
 mod resolver;
 

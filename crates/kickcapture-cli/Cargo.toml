@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 kickcapture-core.workspace = true
 kickcapture-youtube.workspace = true
+kickcapture-clips.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 clap.workspace = true

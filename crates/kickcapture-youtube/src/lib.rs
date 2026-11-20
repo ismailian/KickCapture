@@ -26,7 +26,7 @@ pub mod upload;
 
 pub use error::{Error, Result};
 pub use oauth::{Endpoints, OAuthClient};
-pub use publish::{PublishOptions, PublishedVideo, Publisher};
+pub use publish::{PublishItem, PublishOptions, PublishedVideo, Publisher};
 pub use token::TokenStore;
 
 /// The only scope requested: upload videos. No read or manage access.

@@ -20,7 +20,8 @@ use kickcapture_core::{
     storage::{Manifest, OutputRecord},
 };
 use kickcapture_youtube::{
-    Error, OAuthClient, PublishOptions, Publisher, TokenStore,
+    Error, OAuthClient, PublishItem, PublishOptions, Publisher, TokenStore,
+    metadata::TemplateValues,
     oauth::{Credentials, LoginOptions},
     publish::{Progress, STATE_FILE},
     token::StoredToken,
@@ -100,7 +101,8 @@ fn recording(dir: &Path, len: usize, status: RecordingStatus) -> Vec<u8> {
 
 async fn publish(p: &Publisher, dir: &Path, opts: &PublishOptions) -> kickcapture_youtube::Result<Vec<kickcapture_youtube::PublishedVideo>> {
     let noop = |_: Progress<'_>| {};
-    tokio::time::timeout(TIMEOUT, p.publish(dir, opts, &noop, &CancellationToken::new())).await.expect("publish timed out")
+    let item = Publisher::plan_recording(dir, opts)?;
+    tokio::time::timeout(TIMEOUT, p.publish(&item, opts, &noop, &CancellationToken::new())).await.expect("publish timed out")
 }
 
 #[tokio::test]
@@ -174,7 +176,8 @@ async fn publishes_in_chunks_with_metadata_and_only_once() {
         assert!(pr.sent <= pr.total);
         max_sent.fetch_max(pr.sent, Ordering::Relaxed);
     };
-    let videos = p.publish(rec.path(), &options(), &progress, &CancellationToken::new()).await.unwrap();
+    let item = Publisher::plan_recording(rec.path(), &options()).unwrap();
+    let videos = p.publish(&item, &options(), &progress, &CancellationToken::new()).await.unwrap();
 
     assert_eq!(videos.len(), 1);
     assert_eq!(videos[0].url, "https://youtu.be/vid0");
@@ -337,24 +340,24 @@ async fn a_revoked_sign_in_asks_for_login_again() {
 #[tokio::test]
 async fn unfinished_or_incomplete_recordings_are_refused() {
     let rec = tempfile::tempdir().unwrap();
-    assert!(matches!(Publisher::plan(rec.path(), &options()), Err(Error::Recording(_))), "not a recording");
+    assert!(matches!(Publisher::plan_recording(rec.path(), &options()), Err(Error::Recording(_))), "not a recording");
 
     recording(rec.path(), 1000, RecordingStatus::Recording);
-    let err = Publisher::plan(rec.path(), &options()).unwrap_err();
+    let err = Publisher::plan_recording(rec.path(), &options()).unwrap_err();
     assert!(err.to_string().contains("not finished"), "{err}");
 
     recording(rec.path(), 1000, RecordingStatus::Interrupted);
-    let err = Publisher::plan(rec.path(), &options()).unwrap_err();
+    let err = Publisher::plan_recording(rec.path(), &options()).unwrap_err();
     assert!(err.to_string().contains("incomplete"), "{err}");
     let allowed = PublishOptions { allow_incomplete: true, ..options() };
-    assert_eq!(Publisher::plan(rec.path(), &allowed).unwrap().1, ["recording.ts"]);
+    assert_eq!(Publisher::plan_recording(rec.path(), &allowed).unwrap().files, ["recording.ts"]);
 
     // Output names from the manifest must stay inside the directory.
     let mut m = Manifest::load(&rec.path().join("manifest.json")).unwrap();
     m.status = RecordingStatus::Completed;
     m.outputs[0].filename = "../../etc/passwd".into();
     m.save(&rec.path().join("manifest.json")).unwrap();
-    assert!(Publisher::plan(rec.path(), &options()).is_err());
+    assert!(Publisher::plan_recording(rec.path(), &options()).is_err());
 }
 
 #[tokio::test]
@@ -385,4 +388,35 @@ async fn a_stored_session_for_another_host_is_never_used() {
     assert_eq!(s.sessions.len(), 2, "a fresh session was started instead");
     assert_eq!(videos[0].video_id, "vid1");
     assert_eq!(s.sessions[1].data, data);
+}
+
+#[tokio::test]
+async fn a_clip_is_published_with_its_own_title() {
+    let g = MockGoogle::start().await;
+    let cfg = tempfile::tempdir().unwrap();
+    let clip = tempfile::tempdir().unwrap();
+    let data: Vec<u8> = (0..CHUNK as usize + 10).map(|i| (i % 251) as u8).collect();
+    std::fs::write(clip.path().join("clip.ts"), &data).unwrap();
+    let values = TemplateValues {
+        channel: "xqc".into(),
+        title: "Late night".into(),
+        category: "Just Chatting".into(),
+        date: "2026-11-20".into(),
+        time: "18:30".into(),
+        clip: "03".into(),
+    };
+    let item = PublishItem::single(clip.path(), "clip.ts", values, None).unwrap();
+    let opts = PublishOptions { title_template: "{channel}: {title} #{clip}".into(), ..options() };
+    let p = publisher(&g, cfg.path());
+    let noop = |_: Progress<'_>| {};
+
+    let videos = p.publish(&item, &opts, &noop, &CancellationToken::new()).await.unwrap();
+
+    assert_eq!(videos[0].file, "clip.ts");
+    let s = g.s();
+    assert_eq!(s.sessions[0].data, data);
+    assert_eq!(s.metadata[0]["snippet"]["title"], "xqc: Late night #03");
+    assert!(s.metadata[0].get("recordingDetails").is_none());
+    assert!(clip.path().join(STATE_FILE).is_file(), "the clip keeps its own upload state");
+    assert!(PublishItem::single(clip.path(), "../clip.ts", TemplateValues::default(), None).is_err());
 }

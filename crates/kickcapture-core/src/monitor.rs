@@ -25,6 +25,8 @@ pub struct Metrics {
     /// Unix millis of the last committed segment (0 = never).
     pub last_segment_unix_ms: AtomicU64,
     pub assembly_ms: AtomicU64,
+    /// Chat messages captured (`chat.ndjson`).
+    pub chat_messages: AtomicU64,
 }
 
 impl Default for Metrics {
@@ -48,6 +50,7 @@ pub struct MetricsSnapshot {
     pub disk_write_failures: u64,
     pub last_segment_unix_ms: u64,
     pub assembly_ms: u64,
+    pub chat_messages: u64,
 }
 
 pub(crate) fn unix_ms() -> u64 {
@@ -70,6 +73,7 @@ impl Metrics {
             disk_write_failures: AtomicU64::new(0),
             last_segment_unix_ms: AtomicU64::new(0),
             assembly_ms: AtomicU64::new(0),
+            chat_messages: AtomicU64::new(0),
         }
     }
 
@@ -93,6 +97,7 @@ impl Metrics {
             disk_write_failures: self.disk_write_failures.load(Relaxed),
             last_segment_unix_ms: self.last_segment_unix_ms.load(Relaxed),
             assembly_ms: self.assembly_ms.load(Relaxed),
+            chat_messages: self.chat_messages.load(Relaxed),
         }
     }
 

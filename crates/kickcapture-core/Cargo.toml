@@ -27,6 +27,7 @@ fastrand.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 fs4.workspace = true
+tokio-tungstenite.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
