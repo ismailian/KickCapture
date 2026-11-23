@@ -1,0 +1,40 @@
+[package]
+name = "kickcapture-gui"
+description = "KickCapture desktop app: record, watch, clip and publish Kick livestreams"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "kickcapture-app"
+path = "src/main.rs"
+
+[dependencies]
+kickcapture-core.workspace = true
+kickcapture-clips.workspace = true
+kickcapture-openai.workspace = true
+kickcapture-render.workspace = true
+kickcapture-youtube.workspace = true
+kickcapture-pipeline.workspace = true
+eframe = { version = "0.37", default-features = false, features = ["glow", "persistence", "default_fonts"] }
+egui_extras = { version = "0.37", default-features = false }
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+dirs.workspace = true
+toml.workspace = true
+url.workspace = true
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_Foundation"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1.20"

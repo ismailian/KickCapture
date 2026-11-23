@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kickcapture-core", "crates/kickcapture-youtube", "crates/kickcapture-clips", "crates/kickcapture-openai", "crates/kickcapture-render", "crates/kickcapture-review", "crates/kickcapture-pipeline", "crates/kickcapture-cli"]
+members = ["crates/kickcapture-core", "crates/kickcapture-youtube", "crates/kickcapture-clips", "crates/kickcapture-openai", "crates/kickcapture-render", "crates/kickcapture-review", "crates/kickcapture-pipeline", "crates/kickcapture-cli", "crates/kickcapture-gui"]
 
 [workspace.package]
 version = "0.8.0"

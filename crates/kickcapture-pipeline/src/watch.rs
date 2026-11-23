@@ -49,6 +49,12 @@ pub trait WatchObserver: Send + Sync {
     fn phase(&self, phase: WatchPhase);
     /// A file is finished.
     fn recorded(&self, _report: &RecordingReport) {}
+    /// Whether a recording may start now (e.g. a free slot in a front end
+    /// that limits parallel recordings). When not, the loop waits and checks
+    /// again.
+    fn can_record(&self) -> bool {
+        true
+    }
 }
 
 /// One channel's watch loop.
@@ -102,6 +108,7 @@ impl WatchLoop {
                 None => {
                     self.observer.phase(WatchPhase::Checking);
                     match self.resolver.resolve(&self.cancel).await {
+                        Ok(_) if !self.observer.can_record() => Next::Wait("live, but no recording slot is free".into()),
                         Ok(_) => {
                             tracing::info!(channel = %name, "channel is live; recording");
                             self.record(None, &mut reports).await
