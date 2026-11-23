@@ -1,0 +1,20 @@
+[package]
+name = "kickcapture-render"
+description = "Rendering KickCapture clips with FFmpeg: burned-in captions, 9:16 layouts for Shorts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+tokio = { workspace = true, features = ["process"] }
+tokio-util.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["process", "test-util"] }

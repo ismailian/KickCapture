@@ -990,6 +990,7 @@ dependencies = [
  "kickcapture-clips",
  "kickcapture-core",
  "kickcapture-openai",
+ "kickcapture-render",
  "kickcapture-youtube",
  "serde",
  "serde_json",
@@ -1055,6 +1056,17 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "kickcapture-render"
+version = "0.7.1"
+dependencies = [
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

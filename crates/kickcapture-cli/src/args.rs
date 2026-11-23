@@ -51,6 +51,8 @@ pub enum Command {
     Clips(ClipsArgs),
     /// Transcribe clips, or whole streams (--full), with the OpenAI API.
     Transcribe(TranscribeArgs),
+    /// Render clips with FFmpeg: burned-in captions, 9:16 for Shorts.
+    Render(RenderArgs),
     /// Upload a recording or clips you reviewed to YouTube (resumable).
     Publish(PublishArgs),
     /// Sign in to or out of YouTube.
@@ -266,6 +268,52 @@ pub struct TranscribeArgs {
     /// start the whole stream over).
     #[arg(long)]
     pub force: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct RenderArgs {
+    /// Clip directories, or recording directories (their clips, except the
+    /// ones you discarded; with --approved only the ones you kept).
+    #[arg(required = true, num_args = 1..)]
+    pub paths: Vec<PathBuf>,
+
+    /// `short` (9:16 -> short.mp4), `wide` (16:9 -> wide.mp4) or `both`
+    /// (default: render.format, short).
+    #[arg(long, value_name = "FORMAT")]
+    pub format: Option<String>,
+
+    /// 9:16 layout: `blur`, `crop` or `split` (facecam on top of the gameplay).
+    #[arg(long, value_name = "LAYOUT")]
+    pub layout: Option<String>,
+
+    /// Facecam region for `split`: x,y,w,h as fractions of the frame, e.g.
+    /// `0.75,0,0.25,0.33` (top-right corner).
+    #[arg(long, value_name = "X,Y,W,H")]
+    pub facecam: Option<String>,
+
+    /// Gameplay region for `split` (default: the middle 80 %, full height).
+    #[arg(long, value_name = "X,Y,W,H")]
+    pub gameplay: Option<String>,
+
+    /// Do not burn in captions.
+    #[arg(long)]
+    pub no_captions: bool,
+
+    /// Only the clips marked keep on the review page.
+    #[arg(long)]
+    pub approved: bool,
+
+    /// Render again even if the file is newer than the clip.
+    #[arg(long)]
+    pub force: bool,
+
+    /// libx264 preset, e.g. `veryfast` (quicker, bigger) or `slow`.
+    #[arg(long, value_name = "PRESET")]
+    pub preset: Option<String>,
+
+    /// libx264 quality 0-51 (lower is better; default 20).
+    #[arg(long, value_name = "N")]
+    pub crf: Option<u8>,
 }
 
 #[derive(Debug, Args)]

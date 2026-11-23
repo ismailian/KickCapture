@@ -21,6 +21,7 @@ pub struct Settings {
     pub openai: OpenAiSettings,
     pub transcription: TranscriptionSettings,
     pub highlights: HighlightSettings,
+    pub render: RenderSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -361,6 +362,83 @@ impl Default for HighlightSettings {
     }
 }
 
+/// Rendering clips with FFmpeg (`kickcapture render`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RenderSettings {
+    /// Path of the `ffmpeg` executable (default: from the PATH).
+    pub ffmpeg: Option<PathBuf>,
+    /// `short` (9:16, 1080x1920), `wide` (16:9 with captions) or `both`.
+    pub format: String,
+    /// 9:16 layout: `blur` (whole frame over a blurred copy; works for any
+    /// stream), `crop` (a full-height slice), or `split` (facecam on top of
+    /// the gameplay; needs `facecam`, per channel below).
+    pub layout: String,
+    /// Burn in captions (needs a transcript with timestamps).
+    pub captions: bool,
+    /// Show the AI hook as text at the top for the first seconds (0 = off).
+    pub hook_seconds: f64,
+    /// libx264 quality (lower = better, 18-23 typical) and speed preset.
+    pub crf: u8,
+    pub preset: String,
+    pub caption_font: String,
+    /// Caption size in pixels of the output (0 = automatic).
+    pub caption_size: u32,
+    pub text_color: String,
+    /// The word being spoken.
+    pub highlight_color: String,
+    pub outline_color: String,
+    pub uppercase: bool,
+    /// Most words on screen at once (1-8).
+    pub words_per_caption: usize,
+    /// Per channel (Kick slug): `[render.channels.xqc]`.
+    pub channels: std::collections::BTreeMap<String, ChannelRender>,
+}
+
+/// A channel's own 9:16 framing. Regions are `x,y,w,h` as fractions of the
+/// 16:9 frame, e.g. a facecam in the top-right corner: `0.75,0,0.25,0.33`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChannelRender {
+    pub layout: Option<String>,
+    pub facecam: Option<String>,
+    /// Default: the middle of the frame, full height.
+    pub gameplay: Option<String>,
+    /// Facecam share of the 9:16 height (0.15-0.6, default 0.4).
+    pub facecam_height: Option<f64>,
+    /// `crop` layout: where the slice sits (0 left, 0.5 centre, 1 right).
+    pub crop_x: Option<f64>,
+}
+
+impl Default for RenderSettings {
+    fn default() -> Self {
+        Self {
+            ffmpeg: None,
+            format: "short".into(),
+            layout: "blur".into(),
+            captions: true,
+            hook_seconds: 3.0,
+            crf: 20,
+            preset: "medium".into(),
+            caption_font: "Arial".into(),
+            caption_size: 0,
+            text_color: "#FFFFFF".into(),
+            highlight_color: "#FFD400".into(),
+            outline_color: "#000000".into(),
+            uppercase: true,
+            words_per_caption: 3,
+            channels: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
+pub const RENDER_FORMATS: &[&str] = &["short", "wide", "both"];
+pub const RENDER_LAYOUTS: &[&str] = &["blur", "crop", "split"];
+
+fn is_hex_color(s: &str) -> bool {
+    s.strip_prefix('#').is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Upload chunks must be multiples of 256 KiB.
 pub const UPLOAD_CHUNK_ALIGN: u64 = 256 * 1024;
 
@@ -470,6 +548,32 @@ impl Settings {
         }
         if !(1000..=128_000).contains(&h.max_output_tokens) {
             return Err(Error::Config("highlights.max_output_tokens must be 1000..=128000".into()));
+        }
+        let rd = &self.render;
+        if !RENDER_FORMATS.contains(&rd.format.as_str()) {
+            return Err(Error::Config("render.format must be short, wide or both".into()));
+        }
+        for layout in std::iter::once(&rd.layout).chain(rd.channels.values().filter_map(|c| c.layout.as_ref())) {
+            if !RENDER_LAYOUTS.contains(&layout.as_str()) {
+                return Err(Error::Config(format!("unknown render layout `{layout}` (blur, crop, split)")));
+            }
+        }
+        if rd.crf > 51 || rd.preset.trim().is_empty() {
+            return Err(Error::Config("render.crf must be 0..=51 and render.preset set".into()));
+        }
+        if ![&rd.text_color, &rd.highlight_color, &rd.outline_color].iter().all(|c| is_hex_color(c)) {
+            return Err(Error::Config("render colours must be #RRGGBB".into()));
+        }
+        if !(1..=8).contains(&rd.words_per_caption) || !(0.0..=10.0).contains(&rd.hook_seconds) {
+            return Err(Error::Config("render.words_per_caption must be 1..=8 and hook_seconds 0..=10".into()));
+        }
+        for (name, c) in &rd.channels {
+            if c.layout.as_deref() == Some("split") && c.facecam.is_none() {
+                return Err(Error::Config(format!("render.channels.{name}: the split layout needs `facecam = \"x,y,w,h\"`")));
+            }
+            if c.facecam_height.is_some_and(|h| !(0.15..=0.6).contains(&h)) || c.crop_x.is_some_and(|x| !(0.0..=1.0).contains(&x)) {
+                return Err(Error::Config(format!("render.channels.{name}: facecam_height must be 0.15-0.6, crop_x 0-1")));
+            }
         }
         match url::Url::parse(&self.openai.api_base) {
             Ok(u) if u.scheme() == "https" || matches!(u.host_str(), Some("127.0.0.1" | "localhost")) => {}

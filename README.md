@@ -43,6 +43,8 @@ Quick start
     kickcapture transcribe recordings/xqc/2026-11-19_18-30-00     # all its clips (OPENAI_API_KEY)
     kickcapture transcribe --full recordings/xqc/2026-11-19_18-30-00   # the whole stream, in chunks
     kickcapture transcribe <clip dir> --model gpt-transcribe --language en
+    kickcapture render recordings/xqc/2026-11-19_18-30-00 --approved   # kept clips -> short.mp4 (9:16, captions)
+    kickcapture render <clip dir> --format both --layout split --facecam 0.75,0,0.25,0.33
     kickcapture youtube login                     # sign in to YouTube once (browser); also: logout, status
     kickcapture publish recordings/xqc/2026-11-19_18-30-00/clips/03 --privacy unlisted
     kickcapture publish <clip dir> <clip dir> --title "{channel}: {title} #{clip}" --tags kick,xqc
@@ -149,6 +151,32 @@ which `clips --ai` needs to find moments from what is said:
 - Clips made afterwards get `transcript.json`, `clip.srt` and sentence-aligned cuts from it, with no
   further API calls.
 
+Rendering (crate `kickcapture-render`, `kickcapture render <clip or recording>...`) is the one step
+that re-encodes video, so it uses FFmpeg (on the PATH or `render.ffmpeg`; libass + libx264, as in
+the usual builds). Recording, clipping and transcription stay FFmpeg-free.
+- `short.mp4`: 1080x1920 for Shorts / TikTok / Reels; `wide.mp4`: 16:9 (`--format short|wide|both`,
+  default `render.format = "short"`). H.264 (`render.crf` 20, `render.preset` medium) + AAC, faststart.
+- Captions are burned in from the clip's word timestamps (Whisper): a few words at a time
+  (`render.words_per_caption` 3), the word being spoken highlighted (`render.highlight_color`
+  #FFD400) with a thick outline, upper case; a new caption after a pause, a sentence end or a new
+  phrase. Without word timestamps the phrases are shown; without a timed transcript, no captions.
+  Clips the model picked also show its hook at the top for `render.hook_seconds` (3).
+- 9:16 layouts (`--layout`, `render.layout`, or per channel): `blur` (the whole frame centred over a
+  blurred, zoomed copy: works for any stream; default), `crop` (a full-height slice, `crop_x`), and
+  `split` (the facecam on top, the gameplay below). Regions are fractions of the frame, set once
+  per channel:
+
+      [render.channels.xqc]
+      layout = "split"
+      facecam = "0.75,0,0.25,0.33"     # x,y,w,h: top-right corner
+      gameplay = "0.1,0,0.8,1"         # default: the middle 80 %, full height
+      facecam_height = 0.4             # the facecam's share of the 9:16 frame
+
+- `--approved` renders the clips you kept on the review page; without it a recording's clips except
+  the discarded ones. Files newer than their clip are skipped unless `--force`. FFmpeg writes to a
+  temporary file first, so a failed or interrupted render never leaves a broken MP4. Each clip's
+  `render.json` records what was rendered.
+
 YouTube publishing (crate `kickcapture-youtube`, `kickcapture publish <path>...`) is always started by
 you; nothing is uploaded automatically. A path is a clip directory (`clips/NN`: its clip.ts) or a
 recording directory (every verified output becomes one video; multi-part fMP4 recordings get
@@ -202,6 +230,7 @@ Workspace layout (implementation)
       monitor     lock-free metrics
     crates/kickcapture-clips  lib: timeline, TS audio demux + AAC decode, loudness/chat signals, cutting
     crates/kickcapture-openai  lib: OpenAI client: transcription (Whisper / GPT), structured JSON answers
+    crates/kickcapture-render  lib: FFmpeg rendering: ASS captions with word highlight, 9:16 layouts
     crates/kickcapture-youtube  lib: OAuth (loopback + PKCE), token store, resumable uploads, metadata
     crates/kickcapture-cli    binary: clap commands, in-place progress display, logging
 
