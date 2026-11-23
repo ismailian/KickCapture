@@ -43,6 +43,7 @@ Quick start
     kickcapture transcribe recordings/xqc/2026-11-19_18-30-00     # all its clips (OPENAI_API_KEY)
     kickcapture transcribe --full recordings/xqc/2026-11-19_18-30-00   # the whole stream, in chunks
     kickcapture transcribe <clip dir> --model gpt-transcribe --language en
+    kickcapture review recordings/xqc/2026-11-19_18-30-00   # browser page: watch, keep / discard, edit titles
     kickcapture render recordings/xqc/2026-11-19_18-30-00 --approved   # kept clips -> short.mp4 (9:16, captions)
     kickcapture render <clip dir> --format both --layout split --facecam 0.75,0,0.25,0.33
     kickcapture youtube login                     # sign in to YouTube once (browser); also: logout, status
@@ -151,6 +152,16 @@ which `clips --ai` needs to find moments from what is said:
 - Clips made afterwards get `transcript.json`, `clip.srt` and sentence-aligned cuts from it, with no
   further API calls.
 
+Review page (crate `kickcapture-review`, `kickcapture review <recording>`): opens a page in your
+browser with every clip: the video (short.mp4 or wide.mp4 when rendered, otherwise a lossless MP4
+copy of clip.ts made on demand with FFmpeg), the model's notes (category, score, hook, summary,
+reason, quote, a warning on sensitive moments), the signals, the transcript and YouTube links once
+published. Keep (A) or discard (X) each clip, edit its YouTube title and description, and move
+through the list with J / K; everything is saved at once to the clip's `review.json`.
+`render --approved` and `publish --approved` then take only the clips you kept. The page is served
+on 127.0.0.1 only, under a random token, refuses other `Host` names (DNS rebinding) and accepts
+changes as JSON only, so other web pages cannot use it. Ctrl+C stops it.
+
 Rendering (crate `kickcapture-render`, `kickcapture render <clip or recording>...`) is the one step
 that re-encodes video, so it uses FFmpeg (on the PATH or `render.ffmpeg`; libass + libx264, as in
 the usual builds). Recording, clipping and transcription stay FFmpeg-free.
@@ -231,6 +242,7 @@ Workspace layout (implementation)
     crates/kickcapture-clips  lib: timeline, TS audio demux + AAC decode, loudness/chat signals, cutting
     crates/kickcapture-openai  lib: OpenAI client: transcription (Whisper / GPT), structured JSON answers
     crates/kickcapture-render  lib: FFmpeg rendering: ASS captions with word highlight, 9:16 layouts
+    crates/kickcapture-review  lib: local review page (axum on 127.0.0.1, token, range requests)
     crates/kickcapture-youtube  lib: OAuth (loopback + PKCE), token store, resumable uploads, metadata
     crates/kickcapture-cli    binary: clap commands, in-place progress display, logging
 

@@ -51,6 +51,8 @@ pub enum Command {
     Clips(ClipsArgs),
     /// Transcribe clips, or whole streams (--full), with the OpenAI API.
     Transcribe(TranscribeArgs),
+    /// Review a recording's clips in your browser: watch, keep or discard, edit titles.
+    Review(ReviewArgs),
     /// Render clips with FFmpeg: burned-in captions, 9:16 for Shorts.
     Render(RenderArgs),
     /// Upload a recording or clips you reviewed to YouTube (resumable).
@@ -268,6 +270,20 @@ pub struct TranscribeArgs {
     /// start the whole stream over).
     #[arg(long)]
     pub force: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ReviewArgs {
+    /// Recording directory (recordings/<channel>/<timestamp>).
+    pub dir: PathBuf,
+
+    /// Local port (default: any free port).
+    #[arg(long, value_name = "PORT")]
+    pub port: Option<u16>,
+
+    /// Only print the address instead of opening a browser.
+    #[arg(long)]
+    pub no_browser: bool,
 }
 
 #[derive(Debug, Args)]

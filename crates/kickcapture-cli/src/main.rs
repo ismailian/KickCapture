@@ -7,6 +7,7 @@ mod clips;
 mod commands;
 mod logging;
 mod render;
+mod review;
 mod transcribe;
 mod ui;
 mod watch;
@@ -52,6 +53,7 @@ fn main() -> ExitCode {
             Command::Recover(args) => commands::recover(settings, args, banner).await,
             Command::Clips(args) => clips::clips_cmd(settings, args).await,
             Command::Transcribe(args) => transcribe::transcribe_cmd(settings, args).await,
+            Command::Review(args) => review::review_cmd(settings, args).await,
             Command::Render(args) => render::render_cmd(settings, args).await,
             Command::Publish(args) => youtube::publish_cmd(settings, config_path, args).await,
             Command::Youtube(cmd) => youtube::youtube_cmd(settings, config_path, cmd).await,

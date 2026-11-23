@@ -250,7 +250,7 @@ async fn upload_with_progress(
 }
 
 /// Opens `url` in the default browser (best effort).
-fn open_browser(url: &str) -> bool {
+pub fn open_browser(url: &str) -> bool {
     use std::process::{Command, Stdio};
     #[cfg(windows)]
     let mut cmd = {

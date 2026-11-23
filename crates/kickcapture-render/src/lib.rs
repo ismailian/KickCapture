@@ -320,6 +320,28 @@ pub async fn render(ffmpeg: &Ffmpeg, job: &RenderJob, on_progress: &(dyn Fn(f64)
     std::fs::rename(&tmp, &out).map_err(|e| io(format!("creating {}", out.display()), e))
 }
 
+/// Copies `input` (MPEG-TS) into an MP4 `output` in `dir` without
+/// re-encoding (fast; browsers play MP4 but not TS). Written to a temporary
+/// file first.
+pub async fn remux_to_mp4(ffmpeg: &Ffmpeg, dir: &Path, input: &str, output: &str) -> Result<()> {
+    let tmp = tmp_name(output);
+    let out = tokio::process::Command::new(&ffmpeg.path)
+        .args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-i", input, "-map", "0:v:0?", "-map", "0:a:0?"])
+        .args(["-c", "copy", "-movflags", "+faststart", "-f", "mp4", &tmp])
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|e| io("starting FFmpeg", e))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(dir.join(&tmp));
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(Error::Failed(err.lines().last().unwrap_or("remux failed").to_owned()));
+    }
+    std::fs::rename(dir.join(&tmp), dir.join(output)).map_err(|e| io(format!("creating {output}"), e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

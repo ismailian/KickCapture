@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clip review</title>
+<style>
+:root {
+  --bg: #0f1115; --panel: #171a21; --panel2: #1e222b; --line: #2a2f3a; --text: #e8eaf0; --muted: #9aa3b2;
+  --accent: #ffd400; --keep: #2fbf71; --discard: #ef5350; --pending: #8a93a3; --focus: #5b9dff;
+  --radius: 10px; color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root { --bg: #f4f5f8; --panel: #ffffff; --panel2: #f0f2f6; --line: #dde1e8; --text: #161a22; --muted: #5d6676;
+          --accent: #b38f00; color-scheme: light; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+header .sub { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40vw; }
+.stats { display: flex; gap: 8px; margin-left: auto; }
+.chip { padding: 3px 10px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.chip b { color: var(--text); }
+.filters { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.filters button { background: transparent; border: 0; color: var(--muted); padding: 6px 12px; cursor: pointer; font: inherit; }
+.filters button[aria-pressed="true"] { background: var(--panel2); color: var(--text); font-weight: 600; }
+main { display: grid; grid-template-columns: minmax(280px, 360px) 1fr; height: calc(100% - 58px); }
+#list { overflow-y: auto; border-right: 1px solid var(--line); padding: 10px; }
+.card { display: block; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--pending); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 8px; color: var(--text); cursor: pointer; font: inherit; }
+.card:hover { border-color: var(--focus); }
+.card[aria-current="true"] { outline: 2px solid var(--focus); outline-offset: -1px; }
+.card.keep { border-left-color: var(--keep); } .card.discard { border-left-color: var(--discard); opacity: .7; }
+.card .row { display: flex; gap: 8px; align-items: baseline; color: var(--muted); font-size: 12px; }
+.card .t { font-weight: 600; margin: 3px 0 2px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--panel2); border: 1px solid var(--line); color: var(--text); }
+.badge.ai { border-color: var(--accent); color: var(--accent); }
+.badge.warn { border-color: var(--discard); color: var(--discard); }
+#detail { overflow-y: auto; padding: 18px 24px 40px; }
+.empty { color: var(--muted); padding: 40px; text-align: center; }
+.top { display: grid; grid-template-columns: minmax(0, auto) minmax(300px, 1fr); gap: 24px; align-items: start; }
+.top > * { min-width: 0; }
+.player { background: #000; border-radius: var(--radius); overflow: hidden; display: flex; justify-content: center; }
+video { display: block; max-height: 72vh; max-width: 100%; }
+video.vertical { height: min(72vh, 960px); aspect-ratio: 9 / 16; max-width: 100%; }
+video.wide { width: min(100%, 760px); aspect-ratio: 16 / 9; }
+.btn[aria-pressed="true"] kbd { color: inherit; border-color: currentColor; }
+.novideo { color: #9aa3b2; padding: 60px 30px; text-align: center; min-width: 320px; }
+h2 { font-size: 20px; margin: 0 0 6px; line-height: 1.3; }
+.meta { color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 12px; }
+.block { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; }
+.block h3 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+.block p { margin: 4px 0; }
+.quote { border-left: 3px solid var(--accent); padding-left: 10px; font-style: italic; }
+.transcript { max-height: 180px; overflow-y: auto; white-space: pre-wrap; color: var(--text); }
+label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+input[type=text], textarea { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; }
+textarea { min-height: 96px; resize: vertical; }
+input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.count { float: right; font-variant-numeric: tabular-nums; }
+.count.over { color: var(--discard); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+.btn { border: 1px solid var(--line); background: var(--panel2); color: var(--text); padding: 8px 14px; border-radius: 8px; cursor: pointer; font: inherit; font-weight: 600; }
+.btn.keep[aria-pressed="true"] { background: var(--keep); border-color: var(--keep); color: #04160c; }
+.btn.discard[aria-pressed="true"] { background: var(--discard); border-color: var(--discard); color: #1e0505; }
+.btn.pending[aria-pressed="true"] { background: var(--pending); border-color: var(--pending); color: #0b0d11; }
+kbd { font: 11px ui-monospace, monospace; padding: 1px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; color: var(--muted); }
+#status { color: var(--muted); font-size: 12px; min-height: 1em; }
+.help { color: var(--muted); font-size: 12px; margin-top: 14px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
+a { color: var(--focus); }
+.muted { color: var(--muted); }
+@media (max-width: 900px) {
+  main { grid-template-columns: minmax(0, 1fr); height: auto; }
+  #list { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
+  .top { grid-template-columns: minmax(0, 1fr); }
+  #detail { padding: 12px 12px 32px; }
+  video.vertical { height: auto; width: 100%; max-width: 420px; }
+  header .sub { flex: 1 1 100%; max-width: 100%; min-width: 0; }
+  .stats { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Clip review</h1>
+  <span class="sub" id="sub"></span>
+  <div class="stats" id="stats"></div>
+  <div class="filters" role="group" aria-label="Show">
+    <button data-f="all" aria-pressed="true">All</button>
+    <button data-f="pending" aria-pressed="false">Pending</button>
+    <button data-f="keep" aria-pressed="false">Keep</button>
+    <button data-f="discard" aria-pressed="false">Discard</button>
+  </div>
+</header>
+<main>
+  <nav id="list" aria-label="Clips"></nav>
+  <section id="detail" aria-live="polite"><div class="empty">Loading clips…</div></section>
+</main>
+<script>
+"use strict";
+const state = { clips: [], current: null, filter: "all", channel: "", title: "" };
+const $ = (sel, root = document) => root.querySelector(sel);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v; else if (k === "text") e.textContent = v; else if (v !== null && v !== undefined) e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k !== null && k !== undefined) e.append(k);
+  return e;
+};
+const hms = (t) => { t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0"); };
+const decisionOf = (c) => (c.review && c.review.decision) || "pending";
+const suggested = (c) => (c.info.ai && c.info.ai.title) || ((c.info.title || "Livestream") + " (clip " + c.id + ")");
+
+async function load() {
+  const r = await fetch("api/clips", { cache: "no-store" });
+  if (!r.ok) { $("#detail").replaceChildren(el("div", { class: "empty", text: "Could not load the clips: " + r.status })); return; }
+  const data = await r.json();
+  state.clips = data.clips; state.channel = data.channel; state.title = data.title || "";
+  $("#sub").textContent = state.channel + (state.title ? " · " + state.title : "");
+  if (!state.current && state.clips.length) state.current = state.clips[0].id;
+  render();
+}
+
+function visible() { return state.clips.filter((c) => state.filter === "all" || decisionOf(c) === state.filter); }
+
+function render() {
+  const counts = { keep: 0, discard: 0, pending: 0 };
+  for (const c of state.clips) counts[decisionOf(c)]++;
+  $("#stats").replaceChildren(
+    el("span", { class: "chip" }, el("b", { text: String(counts.keep) }), " keep"),
+    el("span", { class: "chip" }, el("b", { text: String(counts.discard) }), " discard"),
+    el("span", { class: "chip" }, el("b", { text: String(counts.pending) }), " pending"));
+  const list = $("#list");
+  const items = visible().map((c) => {
+    const d = decisionOf(c);
+    const card = el("button", { class: "card " + d, "aria-current": String(c.id === state.current), "data-id": c.id },
+      el("div", { class: "row" }, el("b", { text: "#" + c.id }), el("span", { text: hms(c.info.start) }),
+        el("span", { text: Math.round(c.info.duration) + " s" }), el("span", { text: "score " + c.info.score.toFixed(1) })),
+      el("div", { class: "t", text: (c.review && c.review.title) || suggested(c) }),
+      el("div", { class: "row" },
+        c.info.ai ? el("span", { class: "badge ai", text: c.info.ai.category + " " + c.info.ai.score + "/10" }) : el("span", { class: "badge", text: "signals" }),
+        c.info.ai && c.info.ai.sensitive ? el("span", { class: "badge warn", text: "sensitive" }) : null,
+        c.published.length ? el("span", { class: "badge", text: "published" }) : null));
+    card.addEventListener("click", () => select(c.id));
+    return card;
+  });
+  list.replaceChildren(...(items.length ? items : [el("div", { class: "empty", text: "No clips here." })]));
+  renderDetail();
+}
+
+function select(id) {
+  if (id === state.current) return;
+  state.current = id;
+  render();
+  const card = $('.card[data-id="' + CSS.escape(id) + '"]');
+  if (card) card.scrollIntoView({ block: "nearest" });
+}
+
+function renderDetail() {
+  const c = state.clips.find((x) => x.id === state.current);
+  const detail = $("#detail");
+  if (!c) { detail.replaceChildren(el("div", { class: "empty", text: "Select a clip." })); return; }
+  const file = c.media[0] || (c.can_preview ? "preview.mp4" : null);
+  let player;
+  if (file) {
+    const v = el("video", { controls: "", preload: "metadata", class: file === "short.mp4" ? "vertical" : "wide", src: "media/" + c.id + "/" + file });
+    v.addEventListener("error", () => player.replaceChildren(el("div", { class: "novideo", text: "This clip cannot be played here." })));
+    player = el("div", { class: "player" }, v);
+    if (file === "preview.mp4" && !c.media.length) {
+      v.addEventListener("loadstart", () => { $("#status").textContent = "Preparing a preview (lossless copy)…"; }, { once: true });
+      v.addEventListener("loadeddata", () => { $("#status").textContent = ""; }, { once: true });
+    }
+  } else {
+    player = el("div", { class: "player" }, el("div", { class: "novideo", text: "No playable video: install FFmpeg, or run kickcapture render." }));
+  }
+  const a = c.info.ai;
+  const i = c.info;
+  const info = el("div", {},
+    el("h2", { text: (c.review && c.review.title) || suggested(c) }),
+    el("div", { class: "meta" },
+      el("span", { text: "Clip #" + c.id }), el("span", { text: "at " + hms(i.start) + "–" + hms(i.end) }),
+      el("span", { text: Math.round(i.duration) + " s" }), el("span", { text: "score " + i.score.toFixed(1) }),
+      el("span", { text: file ? file : "" })),
+    a ? el("div", { class: "block" }, el("h3", { text: "The model's notes (" + a.model + ")" }),
+      el("p", {}, el("span", { class: "badge ai", text: a.category + " · " + a.score + "/10" }), a.sensitive ? " " : null,
+        a.sensitive ? el("span", { class: "badge warn", text: "sensitive: check before posting" }) : null),
+      a.hook ? el("p", {}, el("b", { text: "Hook: " }), a.hook) : null,
+      el("p", { text: a.summary }), el("p", { class: "muted", text: a.reason }),
+      a.quote ? el("p", { class: "quote", text: "“" + a.quote + "”" }) : null,
+      a.tags && a.tags.length ? el("p", { text: a.tags.map((t) => "#" + t).join(" ") }) : null) : null,
+    el("div", { class: "block" }, el("h3", { text: "Signals" }),
+      el("p", { text: "Audio +" + i.loudness_above_baseline_db.toFixed(0) + " dB over normal · chat ×" + i.chat_ratio.toFixed(1) + " (" + i.chat_messages + " messages)" }),
+      i.chat_top.length ? el("p", { text: "Chat said: " + i.chat_top.join(", ") }) : null),
+    c.transcript ? el("div", { class: "block" }, el("h3", { text: "Transcript" }), el("div", { class: "transcript", text: c.transcript })) : null,
+    c.published.length ? el("div", { class: "block" }, el("h3", { text: "On YouTube" }),
+      ...c.published.map((p) => el("p", {}, p.file + ": ", el("a", { href: p.url, target: "_blank", rel: "noopener noreferrer", text: p.url })))) : null);
+
+  const title = el("input", { type: "text", id: "title", maxlength: "100", placeholder: suggested(c), "aria-label": "YouTube title" });
+  title.value = (c.review && c.review.title) || "";
+  const count = el("span", { class: "count" });
+  const updateCount = () => { const n = (title.value || title.placeholder).length; count.textContent = n + "/100"; count.classList.toggle("over", n > 100); };
+  title.addEventListener("input", updateCount); updateCount();
+  const desc = el("textarea", { id: "desc", placeholder: "Description (empty: from the template, with the model's summary)", "aria-label": "YouTube description" });
+  desc.value = (c.review && c.review.description) || "";
+  const d = decisionOf(c);
+  const button = (cls, label, key, value) => {
+    const b = el("button", { class: "btn " + cls, "aria-pressed": String(d === value) }, label + " ", el("kbd", { text: key }));
+    b.addEventListener("click", () => save(c.id, value));
+    return b;
+  };
+  const saveTexts = el("button", { class: "btn" }, "Save texts ", el("kbd", { text: "Ctrl+S" }));
+  saveTexts.addEventListener("click", () => save(c.id, decisionOf(c)));
+  const form = el("div", { class: "block" }, el("h3", { text: "Your decision" }),
+    el("label", { for: "title" }, "Title ", count), title,
+    el("label", { for: "desc", text: "Description" }), desc,
+    el("div", { class: "actions" }, button("keep", "Keep", "A", "keep"), button("discard", "Discard", "X", "discard"),
+      button("pending", "Undecided", "U", "pending"), saveTexts, el("span", { id: "status" })),
+    el("div", { class: "help" }, el("span", {}, el("kbd", { text: "J" }), " / ", el("kbd", { text: "↓" }), " next"),
+      el("span", {}, el("kbd", { text: "K" }), " / ", el("kbd", { text: "↑" }), " previous"),
+      el("span", {}, el("kbd", { text: "Space" }), " play / pause")));
+  detail.replaceChildren(el("div", { class: "top" }, player, el("div", {}, info, form)));
+}
+
+async function save(id, decision) {
+  const c = state.clips.find((x) => x.id === id);
+  if (!c) return;
+  const title = $("#title") ? $("#title").value : (c.review.title || "");
+  const description = $("#desc") ? $("#desc").value : (c.review.description || "");
+  const status = $("#status");
+  if (status) status.textContent = "Saving…";
+  const r = await fetch("api/clips/" + encodeURIComponent(id), {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ decision, title: title || null, description: description || null }),
+  });
+  if (!r.ok) { if (status) status.textContent = "Not saved (" + r.status + ")"; return; }
+  c.review = await r.json();
+  const keepFocus = document.activeElement && document.activeElement.id;
+  render();
+  if (keepFocus && $("#" + keepFocus)) $("#" + keepFocus).focus();
+  const s = $("#status"); if (s) s.textContent = "Saved";
+}
+
+function move(delta) {
+  const v = visible();
+  if (!v.length) return;
+  const i = v.findIndex((c) => c.id === state.current);
+  const next = v[Math.min(v.length - 1, Math.max(0, (i < 0 ? 0 : i + delta)))];
+  select(next.id);
+}
+
+document.addEventListener("keydown", (e) => {
+  const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement && document.activeElement.tagName);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (state.current) save(state.current, decisionOf(state.clips.find((x) => x.id === state.current))); return; }
+  if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "j" || e.key === "ArrowDown") { e.preventDefault(); move(1); }
+  else if (k === "k" || e.key === "ArrowUp") { e.preventDefault(); move(-1); }
+  else if (k === "a" && state.current) save(state.current, "keep");
+  else if (k === "x" && state.current) save(state.current, "discard");
+  else if (k === "u" && state.current) save(state.current, "pending");
+  else if (e.key === " ") { const v = $("video"); if (v) { e.preventDefault(); v.paused ? v.play() : v.pause(); } }
+});
+for (const b of document.querySelectorAll(".filters button")) {
+  b.addEventListener("click", () => {
+    state.filter = b.dataset.f;
+    for (const x of document.querySelectorAll(".filters button")) x.setAttribute("aria-pressed", String(x === b));
+    render();
+  });
+}
+load();
+</script>
+</body>
+</html>
