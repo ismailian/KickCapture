@@ -2,7 +2,15 @@ KickCapture
 
 «A native Rust CLI application for capturing Kick livestreams directly from their HLS delivery streams and saving them locally without screen recording, transcoding, or external media executables.»
 
-Project status: MVP + monitoring + live assembly + Linux build + YouTube publishing + chat capture + clip detection + transcription implemented (v0.7.1)
+Project status: MVP + monitoring + live assembly + Linux build + YouTube publishing + chat capture + clip detection + transcription + AI moment finding + review page + rendering + Shorts implemented (v0.8.0)
+
+The clipping pipeline, end to end (each step is user-invoked; nothing is published automatically):
+
+    kickcapture record xqc                         # video + chat
+    kickcapture clips --ai <recording>             # whole-stream transcript, the model picks the moments
+    kickcapture review <recording>                 # watch them in the browser: keep / discard, titles
+    kickcapture render <recording> --approved      # short.mp4: 9:16, captions with the spoken word highlighted
+    kickcapture publish <recording> --approved     # upload the kept clips as YouTube Shorts
 Language: Rust
 
 ---
@@ -47,6 +55,7 @@ Quick start
     kickcapture render recordings/xqc/2026-11-19_18-30-00 --approved   # kept clips -> short.mp4 (9:16, captions)
     kickcapture render <clip dir> --format both --layout split --facecam 0.75,0,0.25,0.33
     kickcapture youtube login                     # sign in to YouTube once (browser); also: logout, status
+    kickcapture publish recordings/xqc/2026-11-19_18-30-00 --approved   # the clips you kept, as Shorts
     kickcapture publish recordings/xqc/2026-11-19_18-30-00/clips/03 --privacy unlisted
     kickcapture publish <clip dir> <clip dir> --title "{channel}: {title} #{clip}" --tags kick,xqc
     kickcapture publish recordings/xqc/2026-11-19_18-30-00 --publish-at 2026-11-22T18:00:00Z   # whole recording
@@ -206,9 +215,18 @@ recording directory (every verified output becomes one video; multi-part fMP4 re
   there. The session is saved in `youtube.json` next to the media, so Ctrl+C, a crash or a reboot
   resumes rather than restarts (run the same `kickcapture publish` again). A file that was already published is not
   uploaded twice unless `--force`; a file that changed since an interrupted upload starts a new one.
+- Clips and Shorts: `publish <recording> --approved` uploads every clip you kept on the review page
+  (or name clip directories). Per clip it uploads the newest file: `short.mp4` (9:16; YouTube makes
+  every vertical or square video of up to 3 minutes a Short, there is no separate Shorts upload),
+  else `wide.mp4`, else `clip.ts`; a render older than the clip (re-cut since) is never uploaded
+  (`--file auto|short|wide|raw`). The title is your title from the review page, else the template
+  (default `{headline} | {channel}`, where `{headline}` is the model's title or `{title} (clip NN)`);
+  the description likewise (default: the model's `{summary}` and the stream details), with `#Shorts`
+  added for vertical uploads (`youtube.shorts_hashtag`), and the model's tags join `youtube.tags`.
 - Metadata comes from templates (`youtube.title_template` / `description_template` for recordings,
   `clip_title_template` / `clip_description_template` for clips; placeholders
-  `{channel} {title} {category} {date} {time} {clip}`), cleaned to YouTube's rules (title <= 100 chars,
+  `{channel} {title} {category} {date} {time}`, for clips also `{clip} {headline} {summary}`),
+  cleaned to YouTube's rules (title <= 100 chars,
   description <= 5000 bytes, no `<`/`>`, tags <= 500 chars). Defaults: private, category 20 (Gaming),
   not made for kids, no subscriber notification. `--publish-at` schedules a private video's release.
 - Incomplete recordings (interrupted or with missing segments) are refused unless `--allow-incomplete`

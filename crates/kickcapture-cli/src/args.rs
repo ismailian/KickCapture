@@ -339,7 +339,8 @@ pub struct PublishArgs {
     #[arg(required = true, num_args = 1..)]
     pub paths: Vec<PathBuf>,
 
-    /// Video title; may use {channel}, {title}, {category}, {date}, {time}, {clip}.
+    /// Video title; may use {channel}, {title}, {category}, {date}, {time},
+    /// and for clips {clip}, {headline}, {summary}.
     #[arg(long, value_name = "TEXT")]
     pub title: Option<String>,
 
@@ -367,6 +368,17 @@ pub struct PublishArgs {
     /// Also publish a recording that is interrupted or has missing segments.
     #[arg(long)]
     pub allow_incomplete: bool,
+
+    /// For recording directories: publish the clips you kept on the review
+    /// page instead of the whole recording.
+    #[arg(long)]
+    pub approved: bool,
+
+    /// Which file of a clip: `auto` (short.mp4, else wide.mp4, else
+    /// clip.ts; renders older than the clip are skipped), `short`, `wide`
+    /// or `raw` (clip.ts).
+    #[arg(long, value_name = "FILE", default_value = "auto")]
+    pub file: String,
 
     /// Upload again even if this recording was already published.
     #[arg(long)]

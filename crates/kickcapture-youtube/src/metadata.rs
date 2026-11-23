@@ -61,6 +61,11 @@ pub struct TemplateValues {
     pub time: String,
     /// Clip number (`01`); empty for whole recordings.
     pub clip: String,
+    /// The clip's own title: yours from the review page, else the model's,
+    /// else `{title} (clip {clip})`.
+    pub headline: String,
+    /// One sentence on what happens in the clip (the model's), or empty.
+    pub summary: String,
 }
 
 impl TemplateValues {
@@ -73,6 +78,8 @@ impl TemplateValues {
             date: started.map(|t| t.format("%Y-%m-%d").to_string()).unwrap_or_default(),
             time: started.map(|t| t.format("%H:%M").to_string()).unwrap_or_default(),
             clip: String::new(),
+            headline: m.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Livestream".into()),
+            summary: String::new(),
         }
     }
 
@@ -92,6 +99,8 @@ impl TemplateValues {
                     "date" => &self.date,
                     "time" => &self.time,
                     "clip" => &self.clip,
+                    "headline" => &self.headline,
+                    "summary" => &self.summary,
                     _ => return None,
                 };
                 Some((v, close))
@@ -200,6 +209,8 @@ mod tests {
             date: "2026-11-20".into(),
             time: "18:30".into(),
             clip: "03".into(),
+            headline: "He did NOT expect that".into(),
+            summary: "A surprise.".into(),
         }
     }
 
@@ -209,6 +220,8 @@ mod tests {
         assert_eq!(v.render("{channel} - {title} ({date})"), "xqc - {date} <b>chill</b> (2026-11-20)");
         assert_eq!(v.render("{unknown} {channel"), "{unknown} {channel");
         assert_eq!(v.render("clip {clip}"), "clip 03");
+        assert_eq!(v.render("{headline} | {channel}"), "He did NOT expect that | xqc");
+        assert_eq!(v.render("{summary}"), "A surprise.");
         assert_eq!(v.render("{{channel}}"), "{xqc}");
         assert_eq!(v.render(""), "");
     }

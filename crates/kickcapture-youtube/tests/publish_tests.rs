@@ -404,6 +404,7 @@ async fn a_clip_is_published_with_its_own_title() {
         date: "2026-11-20".into(),
         time: "18:30".into(),
         clip: "03".into(),
+        ..TemplateValues::default()
     };
     let item = PublishItem::single(clip.path(), "clip.ts", values, None).unwrap();
     let opts = PublishOptions { title_template: "{channel}: {title} #{clip}".into(), ..options() };

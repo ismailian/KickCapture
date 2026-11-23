@@ -1,6 +1,6 @@
 # Clipping pipeline: design plan
 
-Status: steps 1 to 3 of the build order are implemented (v0.7.0; step 3 clip-based); steps 4 and 5 are planned.
+Status: all five steps of the build order are implemented (v0.8.0).
 
 ## Decisions
 
@@ -128,9 +128,9 @@ If these are other people's streams, uploading clips will probably bring Content
 
 1. **Done (v0.6.0):** audio extraction, loudness detection and lossless segment-boundary cutting into `clips/` (`kickcapture clips <dir>`).
 2. **Done (v0.6.0):** chat recording during the recording (`chat.ndjson`), used as a detection signal.
-3. **Done (v0.7.0), clip-based:** OpenAI transcription (`kickcapture transcribe`), sentence-boundary snapping and `clip.srt`. Timestamps need `whisper-1`; the GPT models return text only. Whole-stream transcription (finding moments from speech) is still open.
-4. **AI language-model ranking** (it can also write YouTube titles), plus the review page.
-5. **Rendering** captions and 9:16 with FFmpeg, then uploading as Shorts.
+3. **Done (v0.7.1 clips, v0.8.0 whole streams):** OpenAI transcription (`kickcapture transcribe`, `--full` for the whole stream in resumable chunks), sentence-boundary snapping and `clip.srt`. Timestamps need `whisper-1`; the GPT models return text only.
+4. **Done (v0.8.0):** a language model finds the moments (`clips --ai`): the transcript in 15-minute sections with chat and loudness markers, 14 kinds of moments, strict JSON answers with scores, titles, hooks and reasons, combined with the signals. The review page (`kickcapture review`) keeps or discards clips and edits titles.
+5. **Done (v0.8.0):** rendering with FFmpeg (`kickcapture render`): captions with the spoken word highlighted, 9:16 layouts (blurred background, crop, facecam over gameplay per channel); `publish --approved` uploads the kept clips as Shorts.
 
 ## Architecture
 
@@ -156,6 +156,7 @@ If these are other people's streams, uploading clips will probably bring Content
 ## Open questions
 
 - Are the clips for your own streams or other people's? (Affects how much publishing makes sense.)
-- Whole-stream transcription: worth the cost once clip-based transcription has proven itself?
 - `whisper-1` is the only OpenAI model with timestamps and is deprecated (2027-02-26). Before then,
   captions need another timestamp source (aligning GPT text to the audio, or another provider).
+  With a text-only model, moment finding still works (30-second chunks), but captions need timestamps.
+- Face detection for the 9:16 split layout (today the facecam region is set once per channel).

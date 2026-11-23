@@ -225,9 +225,13 @@ pub struct YoutubeSettings {
     /// Placeholders: `{channel}`, `{title}`, `{category}`, `{date}`, `{time}`.
     pub title_template: String,
     pub description_template: String,
-    /// Templates for clips (`{clip}` is the clip number, e.g. `03`).
+    /// Templates for clips: also `{clip}` (the number, e.g. `03`),
+    /// `{headline}` (your title from the review page, else the model's, else
+    /// `{title} (clip NN)`) and `{summary}` (the model's one-line summary).
     pub clip_title_template: String,
     pub clip_description_template: String,
+    /// Add `#Shorts` to the description of vertical uploads (short.mp4).
+    pub shorts_hashtag: bool,
     pub tags: Vec<String>,
     /// YouTube video category (20 = Gaming, 22 = People & Blogs, 24 = Entertainment).
     pub category_id: String,
@@ -249,9 +253,13 @@ impl Default for YoutubeSettings {
             description_template: "Livestream by {channel}, recorded on {date} at {time} UTC.
 Category: {category}"
                 .into(),
-            clip_title_template: "{channel} - {title} (clip {clip})".into(),
-            clip_description_template: "Clip from {channel}'s livestream on {date}.
-Category: {category}".into(),
+            clip_title_template: "{headline} | {channel}".into(),
+            clip_description_template: "{summary}
+
+Clip from {channel}'s livestream on {date}.
+Category: {category}"
+                .into(),
+            shorts_hashtag: true,
             tags: Vec::new(),
             category_id: "20".into(),
             made_for_kids: false,
