@@ -5,22 +5,22 @@ use eframe::egui::{self, RichText, Stroke, Ui, vec2};
 use crate::{
     app::{App, Page},
     engine::{MAX_SLOTS, lock},
-    theme::{self, Icon, Weight},
+    theme::{self, px, Icon, Weight},
 };
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     ui.horizontal_centered(|ui| {
         // The mark: a ring with a glowing core.
-        let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), egui::Sense::hover());
+        let (r, _) = ui.allocate_exact_size(vec2(px(26.0), px(26.0)), egui::Sense::hover());
         let p = ui.painter();
-        p.circle_stroke(r.center(), 11.0, Stroke::new(1.6, theme::CYAN));
+        p.circle_stroke(r.center(), px(11.0), Stroke::new(1.6, theme::CYAN));
         theme::dot(p, r.center(), theme::CYAN, 4.0);
-        ui.add_space(4.0);
+        ui.add_space(px(4.0));
         ui.label(RichText::new("KICKCAPTURE").font(theme::font(15.0, Weight::ExtraBold)).color(theme::TEXT));
         ui.label(theme::spaced("/ control center", 10.5, theme::LABEL, Weight::SemiBold));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 14.0;
+            ui.spacing_mut().item_spacing.x = px(14.0);
             if theme::icon_button(ui, Icon::Gear, "Settings", theme::TEXT_2).clicked() {
                 app.page = Page::Settings;
                 app.settings.load(&app.engine);
@@ -49,15 +49,15 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
 fn pill(ui: &mut Ui, color: egui::Color32, label: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
+        ui.spacing_mut().item_spacing.x = px(5.0);
         ui.label(RichText::new(value).font(theme::mono_bold(11.5)).color(if color == theme::DIM { theme::MUTED } else { color }));
         ui.label(RichText::new(label).font(theme::font(12.0, Weight::Medium)).color(theme::TEXT_2));
-        let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
+        let (r, _) = ui.allocate_exact_size(vec2(px(8.0), px(8.0)), egui::Sense::hover());
         theme::dot(ui.painter(), r.center(), color, 3.0);
     });
 }
 
 fn divider(ui: &mut Ui) {
-    let (r, _) = ui.allocate_exact_size(vec2(1.0, 18.0), egui::Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(1.0, px(18.0)), egui::Sense::hover());
     ui.painter().rect_filled(r, 0.0, theme::LINE_2);
 }

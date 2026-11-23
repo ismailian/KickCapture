@@ -18,7 +18,7 @@ use crate::{
     engine::{
         ChannelStatus, Engine, jobs::ClipPipelineOptions, lock, slots::RecordRequest, youtube::PublishRequest,
     },
-    theme::{self, Weight},
+    theme::{self, px, Weight},
 };
 
 #[derive(Debug, Default)]
@@ -157,7 +157,7 @@ fn field(ui: &mut Ui, label: &str, hint: &str, value: &mut String, help: &str) {
     if !help.is_empty() {
         ui.label(RichText::new(help).font(theme::font(11.0, Weight::Regular)).color(theme::DIM));
     }
-    ui.add_space(4.0);
+    ui.add_space(px(4.0));
 }
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
@@ -173,15 +173,15 @@ fn record_dialog(app: &mut App, ctx: &egui::Context) {
     let mut close = false;
     let mut submit = false;
     let r = egui::Modal::new(Id::unique("record-dialog")).frame(modal_frame()).show(ctx, |ui| {
-        ui.set_width(460.0);
+        ui.set_width(px(460.0));
         theme::section_label(ui, if d.watch { "Watch channel" } else { "Record" });
         ui.label(RichText::new(&d.channel).font(theme::font(20.0, Weight::Bold)));
         if d.watch {
             ui.label(RichText::new("Records every broadcast: whenever the channel goes live (and a slot is free), then waits for the next one.").color(theme::MUTED));
         }
-        ui.add_space(10.0);
+        ui.add_space(px(10.0));
         theme::section_label(ui, "Quality");
-        ui.add_space(2.0);
+        ui.add_space(px(2.0));
         ui.horizontal_wrapped(|ui| {
             for q in ["best", "worst"] {
                 if theme::chip(ui, q, d.quality == q).clicked() {
@@ -199,7 +199,7 @@ fn record_dialog(app: &mut App, ctx: &egui::Context) {
         }
         ui.add(egui::TextEdit::singleline(&mut d.quality).font(theme::mono(12.5)).desired_width(f32::INFINITY))
             .on_hover_text("best, worst, a name such as 1080p60, or a fallback list like 1080p60,720p60");
-        ui.add_space(10.0);
+        ui.add_space(px(10.0));
         ui.columns(2, |cols| {
             field(&mut cols[0], "Stop after (duration)", "e.g. 02:00:00 or 90m", &mut d.duration, if d.watch { "per file; the next file follows" } else { "empty: until the stream ends" });
             field(&mut cols[1], "Stop at (size)", "e.g. 20GB", &mut d.max_size, "empty: no limit");
@@ -211,13 +211,13 @@ fn record_dialog(app: &mut App, ctx: &egui::Context) {
         ui.checkbox(&mut d.assemble, "Assemble recording.ts");
         ui.checkbox(&mut d.delete_segments, "Delete segment files once they are in recording.ts");
         if d.watch {
-            ui.add_space(4.0);
+            ui.add_space(px(4.0));
             field(ui, "Check every", "e.g. 60s, 2m", &mut d.interval, "how often an offline channel is checked (at least 10 s)");
         }
         if let Some(e) = &d.error {
             ui.label(RichText::new(e).color(theme::RED_TEXT));
         }
-        ui.add_space(10.0);
+        ui.add_space(px(10.0));
         ui.horizontal(|ui| {
             if theme::primary_button(ui, if d.watch { "Start watching" } else { "Start recording" }, true).clicked() {
                 submit = true;
@@ -279,10 +279,10 @@ fn clip_dialog(app: &mut App, ctx: &egui::Context) {
     let s = app.engine.settings();
     let has_key = s.openai.api_key().is_some();
     let r = egui::Modal::new(Id::unique("clip-dialog")).frame(modal_frame()).show(ctx, |ui| {
-        ui.set_width(480.0);
+        ui.set_width(px(480.0));
         theme::section_label(ui, "Clip it");
         ui.label(RichText::new(crate::engine::jobs::short_name(&d.dir)).font(theme::font(18.0, Weight::Bold)));
-        ui.add_space(6.0);
+        ui.add_space(px(6.0));
         for (i, step) in ["Transcribe the whole stream (OpenAI, in chunks; resumable)", "Find the moments: funny, reactions, hype, stories, hot takes, serious talk...", "Cut the clips (lossless, sentence-aligned, with subtitles)", "Render 9:16 Shorts with captions (FFmpeg)"].iter().enumerate() {
             let on = match i {
                 0 | 1 => d.ai,
@@ -291,7 +291,7 @@ fn clip_dialog(app: &mut App, ctx: &egui::Context) {
             };
             ui.label(RichText::new(format!("{}. {step}", i + 1)).color(if on { theme::TEXT_2 } else { theme::DIM }));
         }
-        ui.add_space(8.0);
+        ui.add_space(px(8.0));
         ui.checkbox(&mut d.ai, "Use AI (transcript + language model). Off: loudness and chat only");
         ui.checkbox(&mut d.render, "Render Shorts at the end");
         if d.has_clips {
@@ -308,7 +308,7 @@ fn clip_dialog(app: &mut App, ctx: &egui::Context) {
             }
         }
         field(ui, "At most (clips)", "default: about 8 per hour", &mut d.max, "");
-        ui.add_space(8.0);
+        ui.add_space(px(8.0));
         ui.horizontal(|ui| {
             let ok = (!d.has_clips || d.replace) && (!d.ai || has_key);
             if theme::primary_button(ui, "Start", ok).clicked() {
@@ -348,11 +348,11 @@ fn recover_dialog(app: &mut App, ctx: &egui::Context) {
     let Some(dir) = app.dialogs.recover.clone() else { return };
     let mut close = false;
     let r = egui::Modal::new(Id::unique("recover-dialog")).frame(modal_frame()).show(ctx, |ui| {
-        ui.set_width(440.0);
+        ui.set_width(px(440.0));
         theme::section_label(ui, "Recover");
         ui.label(RichText::new(crate::engine::jobs::short_name(&dir)).font(theme::font(18.0, Weight::Bold)));
         ui.label(RichText::new("Repairs the recording from its journal (checksums, leftovers), then resumes it if the stream is still live, or assembles what was captured.").color(theme::MUTED));
-        ui.add_space(10.0);
+        ui.add_space(px(10.0));
         ui.horizontal(|ui| {
             if theme::primary_button(ui, "Recover and resume", true).clicked() {
                 app.engine.recover_job(&dir, false);
@@ -379,10 +379,10 @@ fn render_dialog(app: &mut App, ctx: &egui::Context) {
     let mut close = false;
     let mut start = false;
     let r = egui::Modal::new(Id::unique("render-dialog")).frame(modal_frame()).show(ctx, |ui| {
-        ui.set_width(440.0);
+        ui.set_width(px(440.0));
         theme::section_label(ui, "Render");
         ui.label(RichText::new(crate::engine::jobs::short_name(&d.target)).font(theme::font(18.0, Weight::Bold)));
-        ui.add_space(6.0);
+        ui.add_space(px(6.0));
         theme::section_label(ui, "Format");
         ui.horizontal(|ui| {
             for (f, label) in [("short", "9:16 Short"), ("wide", "16:9"), ("both", "Both")] {
@@ -391,7 +391,7 @@ fn render_dialog(app: &mut App, ctx: &egui::Context) {
                 }
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(px(4.0));
         theme::section_label(ui, "9:16 layout");
         ui.horizontal(|ui| {
             for (l, label) in [("", "Channel default"), ("blur", "Blurred background"), ("crop", "Crop"), ("split", "Facecam + gameplay")] {
@@ -409,7 +409,7 @@ fn render_dialog(app: &mut App, ctx: &egui::Context) {
         if let Some(e) = &d.error {
             ui.label(RichText::new(e).color(theme::RED_TEXT));
         }
-        ui.add_space(8.0);
+        ui.add_space(px(8.0));
         ui.horizontal(|ui| {
             if theme::primary_button(ui, "Render", true).clicked() {
                 start = true;
@@ -456,10 +456,10 @@ fn publish_dialog(app: &mut App, ctx: &egui::Context) {
     let mut close = false;
     let yt = lock(&app.engine.youtube).clone();
     let r = egui::Modal::new(Id::unique("publish-dialog")).frame(modal_frame()).show(ctx, |ui| {
-        ui.set_width(440.0);
+        ui.set_width(px(440.0));
         theme::section_label(ui, "Publish to YouTube");
         ui.label(RichText::new(&d.title).font(theme::font(16.0, Weight::Bold)));
-        ui.add_space(6.0);
+        ui.add_space(px(6.0));
         theme::section_label(ui, "Visibility");
         ui.horizontal(|ui| {
             for p in [Privacy::Private, Privacy::Unlisted, Privacy::Public] {
@@ -477,7 +477,7 @@ fn publish_dialog(app: &mut App, ctx: &egui::Context) {
             }
         });
         ui.label(RichText::new("A 9:16 video of up to 3 minutes becomes a Short; #Shorts is added to its description.").font(theme::font(11.5, Weight::Regular)).color(theme::DIM));
-        ui.add_space(8.0);
+        ui.add_space(px(8.0));
         if !yt.signed_in {
             ui.label(RichText::new(if yt.client { "Sign in to YouTube first (Settings)." } else { "Set up a YouTube OAuth client in Settings first." }).color(theme::AMBER));
         }

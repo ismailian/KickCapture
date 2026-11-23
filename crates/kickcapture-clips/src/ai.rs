@@ -636,6 +636,7 @@ mod tests {
             recording_id: "rec".into(),
             duration,
             timestamps: true,
+            estimated: false,
             chunks: vec![(0.0, duration)],
             phrases: phrases.iter().map(|&(s, e, t)| Phrase { start: s, end: e, text: t.into() }).collect(),
             words: vec![],

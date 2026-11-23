@@ -2,6 +2,7 @@
 
 pub mod bottom;
 pub mod channels;
+pub mod chat;
 pub mod dialogs;
 pub mod grid;
 pub mod library;
@@ -14,14 +15,14 @@ use eframe::egui::{self, RichText, Ui};
 use crate::{
     app::{App, Page},
     engine::MAX_SLOTS,
-    theme::{self, Weight},
+    theme::{self, px, Weight},
 };
 
 /// `● LIVE · 2 RECORDING · 3×2 GRID` and the page switch.
 pub fn center_header(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let active = app.engine.active_slots();
-        let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 16.0), egui::Sense::hover());
+        let (r, _) = ui.allocate_exact_size(egui::vec2(px(10.0), px(16.0)), egui::Sense::hover());
         let live = active > 0;
         theme::dot(ui.painter(), r.center(), if live { theme::RED } else { theme::DIM }, 3.5);
         ui.label(theme::spaced(if live { "live" } else { "idle" }, 11.0, if live { theme::RED_TEXT } else { theme::MUTED }, Weight::Bold));

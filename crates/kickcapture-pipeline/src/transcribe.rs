@@ -49,6 +49,7 @@ pub fn to_raw(t: Transcription) -> RawTranscript {
             .map(|s| Phrase { start: s.start, end: s.end, text: s.text })
             .collect(),
         words: t.words.into_iter().map(|w| TimedWord { start: w.start, end: w.end, word: w.word }).collect(),
+        timed: t.timed,
     }
 }
 
@@ -85,7 +86,9 @@ pub async fn transcribe_stream(
     let cfg = &settings.transcription;
     let model = opts.model.as_str();
     let timestamps = model_has_timestamps(model);
-    let max_len = if timestamps { cfg.chunk_minutes as f64 * 60.0 } else { cfg.text_chunk_seconds as f64 };
+    // Text-only models get short chunks cut at pauses, so each chunk's text
+    // is timed by the chunk: a timeline for any model.
+    let max_len = if timestamps { cfg.chunk_minutes as f64 * 60.0 } else { cfg.text_chunk_seconds.min(15) as f64 };
     reporter.info(&format!("Planning the transcription of {} ...", dir.display()));
     let (d, m, l, force) = (dir.to_path_buf(), model.to_owned(), opts.language.clone(), opts.force);
     let job = tokio::task::spawn_blocking(move || StreamJob::open(&d, &m, l.as_deref(), max_len, force))
@@ -146,7 +149,8 @@ pub async fn transcribe_stream(
                 anyhow::Ok(i)
             }
         })
-        .buffer_unordered(opts.concurrency.clamp(1, 8));
+        // Short pieces mean many small requests: allow more at once.
+        .buffer_unordered(if timestamps { opts.concurrency.clamp(1, 8) } else { (opts.concurrency * 2).clamp(1, 12) });
     while let Some(r) = results.next().await {
         match r {
             Ok(i) => {
@@ -176,7 +180,17 @@ pub async fn transcribe_stream(
         bail!("{failures} chunk(s) failed; run it again to retry them (finished chunks are kept)");
     }
     let j = Arc::clone(&job);
-    Ok(tokio::task::spawn_blocking(move || j.finish()).await.context("merge task")??)
+    let t = tokio::task::spawn_blocking(move || j.finish()).await.context("merge task")??;
+    reporter.info(&format!(
+        "Transcript: {} phrases, {} words; timing {}.",
+        t.phrases.len(),
+        t.words.len(),
+        if !t.timestamps { "none" } else if t.estimated { "estimated from short pieces" } else { "from the model" }
+    ));
+    if t.phrases.is_empty() {
+        reporter.warn("No speech was found. If there is speech, check the language setting, or try another model.");
+    }
+    Ok(t)
 }
 
 /// Transcribes one clip (with `context` seconds around it) and applies the

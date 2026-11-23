@@ -8,7 +8,7 @@ use kickcapture_core::config::{ChannelRender, Privacy, Settings};
 use crate::{
     app::App,
     engine::{Engine, lock},
-    theme::{self, Weight},
+    theme::{self, px, Weight},
 };
 
 #[derive(Debug, Default)]
@@ -47,10 +47,10 @@ fn group(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     theme::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         theme::section_label(ui, title);
-        ui.add_space(6.0);
-        egui::Grid::new(title).num_columns(2).spacing([16.0, 8.0]).min_col_width(190.0).show(ui, add);
+        ui.add_space(px(6.0));
+        egui::Grid::new(title).num_columns(2).spacing([px(16.0), px(8.0)]).min_col_width(190.0).show(ui, add);
     });
-    ui.add_space(10.0);
+    ui.add_space(px(10.0));
 }
 
 fn label(ui: &mut Ui, text: &str, help: &str) {
@@ -58,11 +58,11 @@ fn label(ui: &mut Ui, text: &str, help: &str) {
 }
 
 fn text(ui: &mut Ui, v: &mut String, hint: &str) {
-    ui.add(egui::TextEdit::singleline(v).hint_text(hint).font(theme::mono(12.5)).desired_width(380.0));
+    ui.add(egui::TextEdit::singleline(v).hint_text(hint).font(theme::mono(12.5)).desired_width(px(380.0)));
 }
 
 fn options(ui: &mut Ui, id: &str, v: &mut String, choices: &[&str]) {
-    egui::ComboBox::from_id_salt(id).selected_text(v.clone()).width(200.0).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(id).selected_text(v.clone()).width(px(200.0)).show_ui(ui, |ui| {
         for c in choices {
             ui.selectable_value(v, (*c).to_owned(), *c);
         }
@@ -94,7 +94,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
         });
     });
-    ui.add_space(8.0);
+    ui.add_space(px(8.0));
     let st = &mut app.settings;
     let Some(s) = st.draft.as_mut() else { return };
     let mut sign_in = false;
@@ -151,7 +151,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         group(ui, "AI (OpenAI)", |ui| {
             label(ui, "API key", "Stored in config.toml; the OPENAI_API_KEY environment variable wins if set");
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut st.api_key).password(!st.show_key).hint_text("sk-...").font(theme::mono(12.5)).desired_width(320.0));
+                ui.add(egui::TextEdit::singleline(&mut st.api_key).password(!st.show_key).hint_text("sk-...").font(theme::mono(12.5)).desired_width(px(320.0)));
                 ui.checkbox(&mut st.show_key, "show");
             });
             ui.end_row();
@@ -162,7 +162,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             text(ui, &mut st.language, "auto");
             ui.end_row();
             label(ui, "Moment finder model", "Reads the transcript with chat and audio markers");
-            options(ui, "llm", &mut s.highlights.model, &["gpt-6.2-sol", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-astra"]);
+            options(ui, "llm", &mut s.highlights.model, &["gpt-px(6.2)-sol", "gpt-6-luna", "gpt-px(6.1)-terra", "gpt-px(6.2)-astra"]);
             ui.end_row();
             label(ui, "Reasoning effort", "");
             options(ui, "effort", &mut s.highlights.reasoning_effort, &["", "none", "low", "medium", "high", "xhigh"]);
@@ -220,15 +220,15 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             let mut remove = None;
             for (name, c) in s.render.channels.iter_mut() {
                 ui.horizontal(|ui| {
-                    ui.add_sized([110.0, 20.0], egui::Label::new(RichText::new(name).font(theme::font(12.5, Weight::SemiBold))));
+                    ui.add_sized([px(110.0), px(20.0)], egui::Label::new(RichText::new(name).font(theme::font(12.5, Weight::SemiBold))));
                     let mut layout = c.layout.clone().unwrap_or_default();
                     options(ui, &format!("cl-{name}"), &mut layout, &["", "blur", "crop", "split"]);
                     c.layout = Some(layout).filter(|l| !l.is_empty());
                     let mut cam = c.facecam.clone().unwrap_or_default();
-                    ui.add(egui::TextEdit::singleline(&mut cam).hint_text("facecam x,y,w,h").desired_width(150.0).font(theme::mono(11.5)));
+                    ui.add(egui::TextEdit::singleline(&mut cam).hint_text("facecam x,y,w,h").desired_width(px(150.0)).font(theme::mono(11.5)));
                     c.facecam = Some(cam).filter(|v| !v.trim().is_empty());
                     let mut game = c.gameplay.clone().unwrap_or_default();
-                    ui.add(egui::TextEdit::singleline(&mut game).hint_text("gameplay x,y,w,h").desired_width(150.0).font(theme::mono(11.5)));
+                    ui.add(egui::TextEdit::singleline(&mut game).hint_text("gameplay x,y,w,h").desired_width(px(150.0)).font(theme::mono(11.5)));
                     c.gameplay = Some(game).filter(|v| !v.trim().is_empty());
                     if theme::ghost_button(ui, "Remove").clicked() {
                         remove = Some(name.clone());
@@ -239,20 +239,20 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                 s.render.channels.remove(&r);
             }
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut st.new_channel).hint_text("channel").desired_width(140.0));
+                ui.add(egui::TextEdit::singleline(&mut st.new_channel).hint_text("channel").desired_width(px(140.0)));
                 if theme::ghost_button(ui, "Add channel layout").clicked() && !st.new_channel.trim().is_empty() {
                     s.render.channels.insert(st.new_channel.trim().to_lowercase(), ChannelRender { layout: Some("split".into()), ..ChannelRender::default() });
                     st.new_channel.clear();
                 }
             });
         });
-        ui.add_space(10.0);
+        ui.add_space(px(10.0));
         group(ui, "YouTube", |ui| {
             label(ui, "OAuth client id", "A Desktop app client from your Google Cloud project with the YouTube Data API v3");
             text(ui, &mut st.client_id, "....apps.googleusercontent.com");
             ui.end_row();
             label(ui, "OAuth client secret", "");
-            ui.add(egui::TextEdit::singleline(&mut st.client_secret).password(true).desired_width(380.0));
+            ui.add(egui::TextEdit::singleline(&mut st.client_secret).password(true).desired_width(px(380.0)));
             ui.end_row();
             label(ui, "Account", "");
             ui.horizontal(|ui| {
@@ -275,7 +275,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             text(ui, &mut s.youtube.clip_title_template, "{headline} | {channel}");
             ui.end_row();
             label(ui, "Clip description", "");
-            ui.add(egui::TextEdit::multiline(&mut s.youtube.clip_description_template).desired_rows(3).desired_width(380.0));
+            ui.add(egui::TextEdit::multiline(&mut s.youtube.clip_description_template).desired_rows(3).desired_width(px(380.0)));
             ui.end_row();
             label(ui, "Add #Shorts to vertical uploads", "");
             ui.checkbox(&mut s.youtube.shorts_hashtag, "");

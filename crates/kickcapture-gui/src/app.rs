@@ -20,7 +20,7 @@ use eframe::egui::{self, Margin, RichText, Stroke};
 use crate::{
     engine::{Engine, player::AudioOut},
     logs::LogBuffer,
-    theme::{self, Weight},
+    theme::{self, Weight, px},
     ui,
     window::{POS_KEY, Placement},
 };
@@ -63,6 +63,7 @@ pub struct App {
     pub page: Page,
     pub bottom: BottomTab,
     pub bottom_ui: ui::bottom::BottomUi,
+    pub chat: ui::chat::ChatUi,
     pub channels: ui::channels::ChannelsUi,
     pub grid: ui::grid::GridUi,
     pub library: ui::library::LibraryUi,
@@ -89,6 +90,7 @@ impl App {
             page: Page::Grid,
             bottom: BottomTab::Feed,
             bottom_ui: Default::default(),
+            chat: Default::default(),
             channels: Default::default(),
             grid: Default::default(),
             library: Default::default(),
@@ -123,37 +125,46 @@ impl eframe::App for App {
         self.placement.update(&ctx);
 
         egui::Panel::top("topbar")
-            .exact_size(52.0)
+            .exact_size(px(52.0))
             .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(Margin::symmetric(16, 0)).stroke(Stroke::new(1.0, theme::LINE)))
             .show(ui, |ui| ui::topbar::show(self, ui));
 
         egui::Panel::left("channels")
             .resizable(true)
-            .default_size(300.0)
-            .size_range(250.0..=420.0)
+            .default_size(px(300.0))
+            .size_range(px(240.0)..=px(420.0))
             .frame(theme::side_frame())
             .show(ui, |ui| ui::channels::show(self, ui));
 
         egui::Panel::right("library")
             .resizable(true)
-            .default_size(330.0)
-            .size_range(280.0..=480.0)
+            .default_size(px(330.0))
+            .size_range(px(270.0)..=px(480.0))
             .frame(theme::side_frame())
             .show(ui, |ui| ui::library::show(self, ui));
 
         egui::Panel::bottom("bottom")
             .resizable(true)
-            .default_size(250.0)
-            .size_range(120.0..=520.0)
+            .default_size(px(260.0))
+            .size_range(px(120.0)..=px(560.0))
             .frame(egui::Frame::new().fill(theme::FEED).inner_margin(Margin::symmetric(16, 8)).stroke(Stroke::new(1.0, theme::LINE)))
-            .show(ui, |ui| ui::bottom::show(self, ui));
+            .show(ui, |ui| {
+                // The chat pane shares the bottom panel, on the right.
+                egui::Panel::right("chat-pane")
+                    .resizable(true)
+                    .default_size(px(460.0))
+                    .size_range(px(280.0)..=px(900.0))
+                    .frame(egui::Frame::new().fill(theme::FEED).inner_margin(Margin { left: 12, right: 0, top: 0, bottom: 0 }).stroke(Stroke::new(1.0, theme::LINE)))
+                    .show(ui, |ui| ui::chat::show(self, ui));
+                ui::bottom::show(self, ui);
+            });
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let rect = ui.max_rect();
             theme::paint_stage_grid(ui.painter(), rect);
             egui::Frame::new().inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
                 ui::center_header(self, ui);
-                ui.add_space(8.0);
+                ui.add_space(px(8.0));
                 match self.page {
                     Page::Grid => ui::grid::show(self, ui),
                     Page::Studio => ui::studio::show(self, ui),

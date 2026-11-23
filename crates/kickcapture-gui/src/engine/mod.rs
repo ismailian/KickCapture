@@ -16,6 +16,7 @@
 //! ```
 
 pub mod channels;
+pub mod chat;
 pub mod jobs;
 pub mod library;
 pub mod player;
@@ -81,6 +82,9 @@ pub struct Engine {
     pub library: Arc<Mutex<LibraryState>>,
     pub feed: Arc<Mutex<VecDeque<FeedItem>>>,
     pub youtube: Arc<Mutex<youtube::YoutubeState>>,
+    pub chat: Arc<Mutex<chat::ChatState>>,
+    /// Follow live chats for the CHAT pane.
+    pub chat_enabled: std::sync::atomic::AtomicBool,
     next_id: std::sync::atomic::AtomicU64,
     /// Cancels every background task on exit.
     pub shutdown: tokio_util::sync::CancellationToken,
@@ -127,10 +131,13 @@ impl Engine {
             library: Arc::default(),
             feed: Arc::default(),
             youtube: Arc::default(),
+            chat: Arc::default(),
+            chat_enabled: std::sync::atomic::AtomicBool::new(true),
             next_id: std::sync::atomic::AtomicU64::new(1),
             shutdown: tokio_util::sync::CancellationToken::new(),
         });
         channels::start_polling(&engine);
+        chat::start_manager(&engine);
         engine.rescan_library();
         youtube::refresh_status(&engine);
         // Watches that were on when the app closed start again.

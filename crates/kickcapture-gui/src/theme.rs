@@ -39,6 +39,15 @@ pub const ON_ACCENT: Color32 = Color32::from_rgb(0x04, 0x10, 0x14);
 
 pub const RADIUS: u8 = 6;
 
+/// The app is compact: every size is 0.9 of its natural value. Applied to
+/// the sizes themselves (fonts, spacing, widgets), never as a UI zoom.
+pub const SCALE: f32 = 0.9;
+
+/// A length in the app's compact scale.
+pub fn px(v: f32) -> f32 {
+    v * SCALE
+}
+
 /// Font families beyond egui's two.
 pub fn sans(weight: Weight) -> FontFamily {
     FontFamily::Name(weight.name().into())
@@ -70,15 +79,15 @@ impl Weight {
 }
 
 pub fn font(size: f32, weight: Weight) -> FontId {
-    FontId::new(size, sans(weight))
+    FontId::new(px(size), sans(weight))
 }
 
 pub fn mono(size: f32) -> FontId {
-    FontId::new(size, mono_family(false))
+    FontId::new(px(size), mono_family(false))
 }
 
 pub fn mono_bold(size: f32) -> FontId {
-    FontId::new(size, mono_family(true))
+    FontId::new(px(size), mono_family(true))
 }
 
 /// Installs the fonts from `<assets>/fonts` (falls back to egui's own fonts
@@ -129,10 +138,14 @@ pub fn install_style(ctx: &egui::Context) {
             (TextStyle::Monospace, mono(12.5)),
         ]
         .into();
-        s.spacing.item_spacing = vec2(8.0, 6.0);
-        s.spacing.button_padding = vec2(12.0, 6.0);
-        s.spacing.interact_size = vec2(32.0, 28.0);
-        s.spacing.scroll.bar_width = 6.0;
+        s.spacing.item_spacing = vec2(px(8.0), px(6.0));
+        s.spacing.button_padding = vec2(px(12.0), px(6.0));
+        s.spacing.interact_size = vec2(px(32.0), px(28.0));
+        s.spacing.icon_width = px(14.0);
+        s.spacing.icon_width_inner = px(8.0);
+        s.spacing.icon_spacing = px(6.0);
+        s.spacing.indent = px(18.0);
+        s.spacing.scroll.bar_width = px(6.0);
         s.spacing.scroll.floating = true;
         let mut v = Visuals::dark();
         v.panel_fill = PANEL;
@@ -218,11 +231,11 @@ pub fn danger_button(ui: &mut Ui, text: &str) -> Response {
 /// A small tag (`VULN`, `NEW`): coloured text on a tinted background.
 pub fn tag(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let galley = ui.painter().layout_no_wrap(text.to_uppercase(), mono_bold(10.0), color);
-    let size = galley.size() + vec2(10.0, 4.0);
+    let size = galley.size() + vec2(px(10.0), px(4.0));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter();
     p.rect(rect, CornerRadius::same(3), color.gamma_multiply(0.12), Stroke::new(1.0, color.gamma_multiply(0.45)), StrokeKind::Inside);
-    p.galley(rect.min + vec2(5.0, 2.0), galley, color);
+    p.galley(rect.min + vec2(px(5.0), px(2.0)), galley, color);
     resp
 }
 
@@ -230,7 +243,7 @@ pub fn tag(ui: &mut Ui, text: &str, color: Color32) -> Response {
 pub fn chip(ui: &mut Ui, text: &str, selected: bool) -> Response {
     let color = if selected { AMBER } else { TEXT_2 };
     let galley = ui.painter().layout_no_wrap(text.to_owned(), mono(11.0), color);
-    let size = galley.size() + vec2(14.0, 8.0);
+    let size = galley.size() + vec2(px(14.0), px(8.0));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let (fill, stroke) = if selected {
         (AMBER.gamma_multiply(0.12), AMBER.gamma_multiply(0.6))
@@ -241,7 +254,7 @@ pub fn chip(ui: &mut Ui, text: &str, selected: bool) -> Response {
     };
     let p = ui.painter();
     p.rect(rect, CornerRadius::same(4), fill, Stroke::new(1.0, stroke), StrokeKind::Inside);
-    p.galley(rect.min + vec2(7.0, 4.0), galley, color);
+    p.galley(rect.min + vec2(px(7.0), px(4.0)), galley, color);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -275,13 +288,14 @@ pub fn segmented(ui: &mut Ui, items: &[&str], selected: usize) -> Option<usize> 
 
 /// A status dot with a soft glow.
 pub fn dot(painter: &egui::Painter, center: Pos2, color: Color32, r: f32) {
+    let r = px(r);
     painter.circle_filled(center, r * 2.2, color.gamma_multiply(0.15));
     painter.circle_filled(center, r, color);
 }
 
 /// A thin labelled bar (`3389 · rdp ... 46%`).
 pub fn meter(ui: &mut Ui, fraction: f32, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), px(4.0)), Sense::hover());
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(2), LINE);
     let mut fill = rect;
@@ -307,7 +321,7 @@ pub fn m(text: impl Into<String>, size: f32, color: Color32) -> RichText {
 /// The faint 40 px stage grid.
 pub fn paint_stage_grid(painter: &egui::Painter, rect: Rect) {
     painter.rect_filled(rect, CornerRadius::ZERO, BG);
-    let step = 40.0;
+    let step = px(40.0);
     let color = GRID.gamma_multiply(0.55);
     let mut x = rect.left() - (rect.left() % step);
     while x < rect.right() {
@@ -439,7 +453,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
 
 /// A square icon button with a tooltip (icon-only buttons always get one).
 pub fn icon_button(ui: &mut Ui, icon: Icon, tooltip: &str, color: Color32) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(px(28.0)), Sense::click());
     let p = ui.painter();
     let fill = if resp.hovered() { TINT_CYAN } else { FIELD };
     let stroke = if resp.hovered() { CYAN_DIM } else { LINE_2 };
@@ -447,20 +461,20 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, tooltip: &str, color: Color32) -> Re
     if resp.has_focus() {
         p.rect_stroke(rect.expand(2.0), CornerRadius::same(RADIUS + 2), Stroke::new(1.5, CYAN), StrokeKind::Outside);
     }
-    paint_icon(p, rect.shrink(7.0), icon, color);
+    paint_icon(p, rect.shrink(px(7.0)), icon, color);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tooltip)
 }
 
 /// An icon followed by spaced text, as one button.
 pub fn icon_text_button(ui: &mut Ui, icon: Icon, text: &str, color: Color32) -> Response {
     let galley = ui.painter().layout_no_wrap(spaced_plain(text), font(11.0, Weight::Bold), color);
-    let size = vec2(galley.size().x + 38.0, 28.0);
+    let size = vec2(galley.size().x + px(38.0), px(28.0));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter();
     let fill = if resp.hovered() { TINT_CYAN } else { FIELD };
     p.rect(rect, CornerRadius::same(RADIUS), fill, Stroke::new(1.0, if resp.hovered() { CYAN_DIM } else { LINE_3 }), StrokeKind::Inside);
-    paint_icon(p, Rect::from_center_size(rect.left_center() + vec2(15.0, 0.0), Vec2::splat(13.0)), icon, color);
-    p.galley(Pos2::new(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0), galley, color);
+    paint_icon(p, Rect::from_center_size(rect.left_center() + vec2(px(15.0), 0.0), Vec2::splat(px(13.0))), icon, color);
+    p.galley(Pos2::new(rect.left() + px(28.0), rect.center().y - galley.size().y / 2.0), galley, color);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -476,11 +490,11 @@ pub fn centered_text(painter: &egui::Painter, rect: Rect, text: &str, font: Font
 
 /// Panel frames.
 pub fn side_frame() -> egui::Frame {
-    egui::Frame::new().fill(PANEL).inner_margin(Margin::symmetric(16, 14)).stroke(Stroke::new(1.0, LINE))
+    egui::Frame::new().fill(PANEL).inner_margin(Margin::symmetric(14, 12)).stroke(Stroke::new(1.0, LINE))
 }
 
 pub fn card_frame() -> egui::Frame {
-    egui::Frame::new().fill(ELEV).stroke(Stroke::new(1.0, LINE_2)).corner_radius(8).inner_margin(Margin::same(12))
+    egui::Frame::new().fill(ELEV).stroke(Stroke::new(1.0, LINE_2)).corner_radius(8).inner_margin(Margin::same(11))
 }
 
 /// A horizontal hairline across the panel.

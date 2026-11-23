@@ -315,9 +315,10 @@ pub struct TranscriptionSettings {
     /// Whole-stream transcription: longest chunk for timestamp models, in
     /// minutes (1-12; the API takes at most 25 MB, about 13 minutes).
     pub chunk_minutes: u64,
-    /// Whole-stream transcription with text-only models: chunk length in
-    /// seconds (10-120). Each chunk's text is timed by its chunk, so short
-    /// chunks place speech more precisely.
+    /// Whole-stream transcription with text-only models: longest piece in
+    /// seconds (5-120; at most 15 is used). Pieces are cut at pauses and
+    /// each one's text is timed by the piece, which gives those models a
+    /// timeline (subtitles with estimated word times).
     pub text_chunk_seconds: u64,
     /// Chunks transcribed at the same time (1-8).
     pub concurrency: usize,
@@ -331,7 +332,7 @@ impl Default for TranscriptionSettings {
             context_seconds: 8,
             snap_to_sentences: true,
             chunk_minutes: 10,
-            text_chunk_seconds: 30,
+            text_chunk_seconds: 12,
             concurrency: 3,
         }
     }
@@ -535,8 +536,8 @@ impl Settings {
         if !(1..=12).contains(&t.chunk_minutes) {
             return Err(Error::Config("transcription.chunk_minutes must be 1..=12".into()));
         }
-        if !(10..=120).contains(&t.text_chunk_seconds) {
-            return Err(Error::Config("transcription.text_chunk_seconds must be 10..=120".into()));
+        if !(5..=120).contains(&t.text_chunk_seconds) {
+            return Err(Error::Config("transcription.text_chunk_seconds must be 5..=120".into()));
         }
         if !(1..=8).contains(&t.concurrency) {
             return Err(Error::Config("transcription.concurrency must be 1..=8".into()));

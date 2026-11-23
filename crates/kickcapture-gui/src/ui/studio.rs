@@ -14,7 +14,7 @@ use kickcapture_pipeline::render::{SHORT_FILE, WIDE_FILE};
 use crate::{
     app::App,
     engine::{library::ClipEntry, lock, player::ClipPlayer},
-    theme::{self, Icon, Weight},
+    theme::{self, px, Icon, Weight},
 };
 
 #[derive(Default)]
@@ -66,12 +66,12 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         app.studio.open(sel);
     }
     let Some(entry) = app.studio.recording.clone().and_then(|d| entries.iter().find(|e| e.dir == d).cloned()) else {
-        ui.add_space(40.0);
+        ui.add_space(px(40.0));
         ui.vertical_centered(|ui| {
             ui.label(theme::spaced("clip studio", 12.0, theme::LABEL, Weight::Bold));
-            ui.add_space(6.0);
+            ui.add_space(px(6.0));
             ui.label(RichText::new("Pick a recording with clips in the library, or run Clip it on one.").color(theme::MUTED));
-            ui.add_space(12.0);
+            ui.add_space(px(12.0));
             for e in with_clips.iter().take(8) {
                 if theme::ghost_button(ui, &format!("{} · {} clips", crate::engine::jobs::short_name(&e.dir), e.clips.len())).clicked() {
                     app.studio.open(e.dir.clone());
@@ -88,9 +88,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 
     // Three fixed columns: clip list | player | notes and decision.
     let area = ui.available_rect_before_wrap();
-    let gap = 10.0;
-    let list_w = 260.0f32.min(area.width() * 0.25);
-    let side_w = 330.0f32.min(area.width() * 0.32);
+    let gap = px(10.0);
+    let list_w = px(260.0).min(area.width() * 0.25);
+    let side_w = px(330.0).min(area.width() * 0.32);
     let list_rect = Rect::from_min_size(area.min, vec2(list_w, area.height()));
     let side_rect = Rect::from_min_max(Pos2::new(area.right() - side_w, area.top()), area.max);
     let player_rect = Rect::from_min_max(Pos2::new(list_rect.right() + gap, area.top()), Pos2::new(side_rect.left() - gap, area.bottom()));
@@ -120,7 +120,7 @@ fn decision_color(d: Decision) -> Color32 {
 
 fn clip_list(app: &mut App, ui: &mut Ui, entry: &crate::engine::LibraryEntry) {
     theme::card_frame().show(ui, |ui| {
-        ui.set_min_height(ui.available_height() - 26.0);
+        ui.set_min_height(ui.available_height() - px(26.0));
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             theme::section_label(ui, "Clips");
@@ -136,7 +136,7 @@ fn clip_list(app: &mut App, ui: &mut Ui, entry: &crate::engine::LibraryEntry) {
                 }
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(px(4.0));
         let show = app.studio.show;
         egui::ScrollArea::vertical().id_salt("clip-list").auto_shrink([false, false]).show(ui, |ui| {
             for c in entry.clips.iter().filter(|c| match show {
@@ -146,20 +146,20 @@ fn clip_list(app: &mut App, ui: &mut Ui, entry: &crate::engine::LibraryEntry) {
                 ShowFilter::Discard => c.review.decision == Decision::Discard,
             }) {
                 let selected = app.studio.clip.as_ref() == Some(&c.dir);
-                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), px(62.0)), Sense::click());
                 let p = ui.painter_at(rect);
                 p.rect(rect, CornerRadius::same(6), if selected { theme::TINT_CYAN } else if resp.hovered() { theme::FIELD } else { Color32::TRANSPARENT }, Stroke::new(1.0, if selected { theme::CYAN_DIM } else { theme::LINE }), StrokeKind::Inside);
-                p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius { nw: 6, sw: 6, ne: 0, se: 0 }, decision_color(c.review.decision));
-                let x = rect.left() + 12.0;
-                p.text(Pos2::new(x, rect.top() + 8.0), egui::Align2::LEFT_TOP, format!("#{:02}", c.info.index), theme::mono_bold(11.5), theme::TEXT_2);
-                p.text(Pos2::new(x + 38.0, rect.top() + 8.0), egui::Align2::LEFT_TOP, format!("{} · {:.0}s", format_hms(secs_f64(c.info.start)), c.info.duration), theme::mono(11.0), theme::MUTED);
+                p.rect_filled(Rect::from_min_size(rect.min, vec2(px(3.0), rect.height())), CornerRadius { nw: 6, sw: 6, ne: 0, se: 0 }, decision_color(c.review.decision));
+                let x = rect.left() + px(12.0);
+                p.text(Pos2::new(x, rect.top() + px(8.0)), egui::Align2::LEFT_TOP, format!("#{:02}", c.info.index), theme::mono_bold(11.5), theme::TEXT_2);
+                p.text(Pos2::new(x + px(38.0), rect.top() + px(8.0)), egui::Align2::LEFT_TOP, format!("{} · {:.0}s", format_hms(secs_f64(c.info.start)), c.info.duration), theme::mono(11.0), theme::MUTED);
                 let badge = c.info.ai.as_ref().map(|a| (format!("{} {}/10", a.category, a.score), theme::AMBER)).unwrap_or_else(|| (format!("score {:.1}", c.info.score), theme::LABEL));
-                p.text(Pos2::new(rect.right() - 8.0, rect.top() + 8.0), egui::Align2::RIGHT_TOP, badge.0, theme::mono(10.5), badge.1);
+                p.text(Pos2::new(rect.right() - px(8.0), rect.top() + px(8.0)), egui::Align2::RIGHT_TOP, badge.0, theme::mono(10.5), badge.1);
                 let title = c.review.title.clone().or_else(|| c.info.ai.as_ref().map(|a| a.title.clone())).unwrap_or_else(|| c.info.reasons());
-                let g = p.layout(title, theme::font(12.5, Weight::SemiBold), theme::TEXT, rect.width() - 22.0);
+                let g = p.layout(title, theme::font(12.5, Weight::SemiBold), theme::TEXT, rect.width() - px(22.0));
                 let first: String = g.rows.first().map(|r| r.text()).unwrap_or_default();
                 let more = if g.rows.len() > 1 { "…" } else { "" };
-                p.text(Pos2::new(x, rect.top() + 26.0), egui::Align2::LEFT_TOP, format!("{}{more}", first.trim_end()), theme::font(12.5, Weight::SemiBold), theme::TEXT);
+                p.text(Pos2::new(x, rect.top() + px(26.0)), egui::Align2::LEFT_TOP, format!("{}{more}", first.trim_end()), theme::font(12.5, Weight::SemiBold), theme::TEXT);
                 let mut tags = Vec::new();
                 if c.short {
                     tags.push("SHORT");
@@ -170,11 +170,11 @@ fn clip_list(app: &mut App, ui: &mut Ui, entry: &crate::engine::LibraryEntry) {
                 if !c.published.is_empty() {
                     tags.push("ON YOUTUBE");
                 }
-                p.text(Pos2::new(x, rect.top() + 44.0), egui::Align2::LEFT_TOP, tags.join(" · "), theme::mono(9.5), theme::CYAN_DIM);
+                p.text(Pos2::new(x, rect.top() + px(44.0)), egui::Align2::LEFT_TOP, tags.join(" · "), theme::mono(9.5), theme::CYAN_DIM);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     select(app, &c.dir);
                 }
-                ui.add_space(4.0);
+                ui.add_space(px(4.0));
             }
         });
     });
@@ -224,7 +224,7 @@ fn player(app: &mut App, ui: &mut Ui, c: &ClipEntry) {
                 }
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(px(6.0));
         let Some(p) = app.studio.player.as_mut() else { return };
         p.tick();
         if p.fresh
@@ -238,7 +238,7 @@ fn player(app: &mut App, ui: &mut Ui, c: &ClipEntry) {
             p.fresh = false;
         }
         let aspect = p.size.0 as f32 / p.size.1 as f32;
-        let max_h = (ui.available_height() - 70.0).max(160.0);
+        let max_h = (ui.available_height() - px(70.0)).max(px(160.0));
         let w = ui.available_width().min(max_h * aspect);
         let h = w / aspect;
         let (frame_rect, frame_resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
@@ -264,7 +264,7 @@ fn player(app: &mut App, ui: &mut Ui, c: &ClipEntry) {
                 p.toggle(audio);
             }
         }
-        ui.add_space(6.0);
+        ui.add_space(px(6.0));
         let p = app.studio.player.as_mut().expect("player");
         ui.horizontal(|ui| {
             let (icon, tip) = if playing { (Icon::Pause, "Pause (Space)") } else { (Icon::Play, "Play (Space)") };
@@ -275,8 +275,8 @@ fn player(app: &mut App, ui: &mut Ui, c: &ClipEntry) {
             let pos = p.position();
             ui.label(theme::m(format!("{} / {}", format_hms(secs_f64(pos)), format_hms(secs_f64(p.duration))), 12.0, theme::TEXT_2));
             // Seek bar.
-            let (bar, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::click_and_drag());
-            let track = Rect::from_center_size(bar.center(), vec2(bar.width(), 4.0));
+            let (bar, resp) = ui.allocate_exact_size(vec2(ui.available_width(), px(18.0)), Sense::click_and_drag());
+            let track = Rect::from_center_size(bar.center(), vec2(bar.width(), px(4.0)));
             ui.painter().rect_filled(track, CornerRadius::same(2), theme::LINE_2);
             let frac = (pos / p.duration.max(0.1)) as f32;
             let mut fill = track;
@@ -308,7 +308,7 @@ fn side(app: &mut App, ui: &mut Ui, c: &ClipEntry) {
     theme::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         theme::section_header(ui, "Your decision", Some((c.review.decision.as_str(), decision_color(c.review.decision))));
-        ui.add_space(4.0);
+        ui.add_space(px(4.0));
         ui.horizontal(|ui| {
             for (d, label, key, color) in [(Decision::Keep, "Keep", "A", theme::GREEN), (Decision::Discard, "Discard", "X", theme::RED), (Decision::Pending, "Undecided", "U", theme::MUTED)] {
                 let on = c.review.decision == d;
@@ -321,7 +321,7 @@ fn side(app: &mut App, ui: &mut Ui, c: &ClipEntry) {
                 }
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(px(8.0));
         ui.horizontal(|ui| {
             ui.label(RichText::new("YouTube title").font(theme::font(12.0, Weight::SemiBold)).color(theme::TEXT_2));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -340,10 +340,10 @@ fn side(app: &mut App, ui: &mut Ui, c: &ClipEntry) {
                 app.dialogs.open_render(&c.dir, false);
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(px(6.0));
         let yt = lock(&app.engine.youtube).clone();
         let label = if c.published.is_empty() { "Publish…" } else { "Publish again…" };
-        let r = ui.add_sized([ui.available_width(), 34.0], egui::Button::new(theme::spaced(label, 12.0, theme::ON_ACCENT, Weight::Bold)).fill(theme::CYAN).corner_radius(theme::RADIUS));
+        let r = ui.add_sized([ui.available_width(), px(34.0)], egui::Button::new(theme::spaced(label, 12.0, theme::ON_ACCENT, Weight::Bold)).fill(theme::CYAN).corner_radius(theme::RADIUS));
         let r = r.on_hover_text(if yt.signed_in { "Upload to YouTube (you choose the visibility)" } else { "Sign in to YouTube in Settings first" });
         if r.clicked() {
             let title = if app.studio.title.trim().is_empty() { suggested.clone() } else { app.studio.title.clone() };
@@ -356,7 +356,7 @@ fn side(app: &mut App, ui: &mut Ui, c: &ClipEntry) {
             });
         }
     });
-    ui.add_space(8.0);
+    ui.add_space(px(8.0));
 
     if let Some(a) = &c.info.ai {
         theme::card_frame().show(ui, |ui| {
@@ -377,7 +377,7 @@ fn side(app: &mut App, ui: &mut Ui, c: &ClipEntry) {
                 ui.label(theme::m(a.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "), 11.5, theme::CYAN_DIM));
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(px(8.0));
     }
     theme::card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -390,14 +390,14 @@ fn side(app: &mut App, ui: &mut Ui, c: &ClipEntry) {
         }
     });
     if let Some(t) = &c.transcript {
-        ui.add_space(8.0);
+        ui.add_space(px(8.0));
         theme::card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             theme::section_label(ui, "Transcript");
             ui.label(RichText::new(t).color(theme::TEXT_2));
         });
     }
-    ui.add_space(8.0);
+    ui.add_space(px(8.0));
     if theme::icon_text_button(ui, Icon::Folder, "Open the clip folder", theme::TEXT_2).clicked() {
         app.engine.open_path(&c.dir);
     }

@@ -273,6 +273,7 @@ mod transcription {
                 Phrase { start: before.peak - a0, end: before.peak + 1.0 - a0, text: "No way!".into() },
             ],
             words: vec![TimedWord { start: before.peak - a0, end: before.peak + 0.4 - a0, word: "No".into() }],
+            timed: true,
         };
 
         let report = job.finish(raw, Some(SNAP)).unwrap();
@@ -390,6 +391,7 @@ mod stream_transcription {
                 .iter()
                 .map(|&(s, e, t)| TimedWord { start: s - chunk_start, end: e - chunk_start, word: t.split(' ').next().unwrap().into() })
                 .collect(),
+            timed: true,
         }
     }
 
@@ -475,6 +477,7 @@ mod stream_transcription {
 
     #[test]
     fn text_only_chunks_are_timed_by_the_chunk() {
+        // Long pieces: text timed by 30 s chunks is not a timeline.
         let tmp = tempfile::tempdir().unwrap();
         recording(tmp.path(), &[]);
         let job = StreamJob::open(tmp.path(), "gpt-transcribe", None, 30.0, false).unwrap();
@@ -483,15 +486,31 @@ mod stream_transcription {
             job.save(i, raw).unwrap();
         }
         let t = job.finish().unwrap();
-        assert!(!t.timestamps);
-        assert!(t.words.is_empty());
+        assert!(!t.timestamps && t.estimated);
         for (p, c) in t.phrases.iter().zip(&t.chunks) {
             assert_eq!((p.start, p.end), *c);
         }
-        // No subtitles from text-only transcripts.
+        assert_eq!(make_clips(tmp.path(), &opts()).unwrap().transcribed, 0);
+
+        // Short pieces cut at pauses: a timeline with estimated word times,
+        // so clips get subtitles from any model.
+        let tmp = tempfile::tempdir().unwrap();
+        recording(tmp.path(), &[]);
+        let job = StreamJob::open(tmp.path(), "gpt-transcribe", None, 12.0, false).unwrap();
+        for i in job.status().pending {
+            let raw = RawTranscript { model: "gpt-transcribe".into(), text: "no way he did that".into(), ..RawTranscript::default() };
+            job.save(i, raw).unwrap();
+        }
+        let t = job.finish().unwrap();
+        assert!(t.timestamps && t.estimated, "{t:?}");
+        assert!(!t.words.is_empty());
+        for w in t.words.windows(2) {
+            assert!(w[0].start < w[1].start && w[0].end <= w[1].start + 1e-9, "words in order: {w:?}");
+        }
         let report = make_clips(tmp.path(), &opts()).unwrap();
-        assert_eq!(report.transcribed, 0);
+        assert!(report.transcribed >= 1, "{report:?}");
     }
+
 }
 
 #[test]

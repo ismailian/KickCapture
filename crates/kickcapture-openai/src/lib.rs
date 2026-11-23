@@ -80,9 +80,30 @@ impl Error {
     }
 }
 
-/// Whether a model returns timestamps (only Whisper does).
+/// What timing a transcription model returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Timing {
+    /// Phrases and words (`whisper-1`, `verbose_json`).
+    Words,
+    /// Phrases only (`gpt-4o-transcribe-diarize`, `diarized_json`).
+    Segments,
+    /// Text only (`gpt-transcribe`, `gpt-4o(-mini)-transcribe`).
+    None,
+}
+
+pub fn timing(model: &str) -> Timing {
+    if model.starts_with("whisper") {
+        Timing::Words
+    } else if model.contains("diarize") {
+        Timing::Segments
+    } else {
+        Timing::None
+    }
+}
+
+/// Whether a model returns any timestamps itself.
 pub fn model_has_timestamps(model: &str) -> bool {
-    model.starts_with("whisper")
+    timing(model) != Timing::None
 }
 
 #[derive(Clone)]
@@ -130,15 +151,13 @@ pub struct Segment {
 
 impl Segment {
     /// Whisper's own signs of a hallucination: silence or music it "heard"
-    /// as speech, or looping text (thresholds from the Whisper reference
-    /// implementation).
+    /// as speech (very likely no speech *and* low confidence), or looping
+    /// text. Kept conservative: stream audio (music, game sounds) raises
+    /// `no_speech_prob` on real speech too.
     pub fn is_probably_hallucinated(&self) -> bool {
         let no_speech = self.no_speech_prob.unwrap_or(0.0);
         let logprob = self.avg_logprob.unwrap_or(0.0);
-        no_speech >= 0.8
-            || (no_speech >= 0.6 && logprob < -1.0)
-            || self.compression_ratio.is_some_and(|c| c > 2.4)
-            || logprob < -1.5
+        (no_speech > 0.8 && logprob < -0.7) || self.compression_ratio.is_some_and(|c| c > 2.6) || logprob < -2.0
     }
 }
 
@@ -157,6 +176,9 @@ pub struct Transcription {
     /// Empty for models without timestamps.
     pub segments: Vec<Segment>,
     pub words: Vec<Word>,
+    /// The model returned timing (segments may still be empty: no speech).
+    #[serde(default)]
+    pub timed: bool,
 }
 
 impl Transcription {
@@ -267,29 +289,31 @@ impl OpenAiClient {
     }
 
     async fn attempt(&self, req: &Request<'_>) -> std::result::Result<Transcription, (Error, Option<Duration>)> {
-        let timestamps = model_has_timestamps(req.model);
+        let kind = timing(req.model);
         let file = Part::bytes(req.audio.clone())
             .file_name(req.file_name.to_owned())
             .mime_str(req.content_type)
             .map_err(|_| (Error::Invalid("invalid content type".into()), None))?;
         let mut form = Form::new().text("model", req.model.to_owned()).part("file", file).text("temperature", "0");
-        form = if timestamps {
-            form.text("response_format", "verbose_json")
+        form = match kind {
+            Timing::Words => form
+                .text("response_format", "verbose_json")
                 .text("timestamp_granularities[]", "segment")
-                .text("timestamp_granularities[]", "word")
-        } else {
-            form.text("response_format", "json")
+                .text("timestamp_granularities[]", "word"),
+            Timing::Segments => form.text("response_format", "diarized_json").text("chunking_strategy", "auto"),
+            Timing::None => form.text("response_format", "json"),
         };
         if let Some(l) = req.language {
             form = form.text("language", l.to_owned());
         }
-        if let Some(p) = req.prompt.filter(|p| !p.trim().is_empty()) {
+        // The diarizing model takes no prompt.
+        if let Some(p) = req.prompt.filter(|p| !p.trim().is_empty() && kind != Timing::Segments) {
             form = form.text("prompt", p.chars().take(MAX_PROMPT_CHARS).collect::<String>());
         }
         // Generous: the server transcribes before it answers.
         let timeout = Duration::from_secs(120 + req.audio.len() as u64 / (64 * 1024));
         let (_, body) = self.send(self.http.post(self.endpoint("audio/transcriptions")).multipart(form).timeout(timeout)).await?;
-        parse(req.model, timestamps, &body).map_err(|e| (e, None))
+        parse(req.model, kind != Timing::None, &body).map_err(|e| (e, None))
     }
 }
 
@@ -350,7 +374,7 @@ fn parse(model: &str, timestamps: bool, body: &[u8]) -> Result<Transcription> {
         w.word = w.word.trim().to_owned();
     }
     segments.retain(|s| !s.text.is_empty());
-    Ok(Transcription { model: model.to_owned(), text: raw.text.trim().to_owned(), language: raw.language, segments, words })
+    Ok(Transcription { model: model.to_owned(), text: raw.text.trim().to_owned(), language: raw.language, segments, words, timed: timestamps })
 }
 
 #[cfg(test)]
@@ -376,6 +400,26 @@ mod tests {
         assert_eq!(t.segments[1].text, "That's insane!");
         assert_eq!(t.words.len(), 2, "negative times are dropped");
         assert!(t.has_timestamps());
+    }
+
+    #[test]
+    fn diarized_json_gives_segments_and_timing_kinds() {
+        let body = br#"{"task":"transcribe","duration":6.0,"text":"No way. Really.","segments":[
+            {"type":"transcript.text.segment","id":"seg_0","start":0.2,"end":2.0,"text":" No way.","speaker":"A"},
+            {"type":"transcript.text.segment","id":"seg_1","start":2.5,"end":4.1,"text":"Really.","speaker":"B"}]}"#;
+        let t = parse("gpt-4o-transcribe-diarize", true, body).unwrap();
+        assert!(t.timed && t.has_timestamps());
+        assert_eq!(t.segments.len(), 2);
+        assert_eq!((t.segments[1].start, t.segments[1].text.as_str()), (2.5, "Really."));
+        assert!(t.words.is_empty());
+        assert_eq!(timing("whisper-1"), Timing::Words);
+        assert_eq!(timing("gpt-4o-transcribe-diarize"), Timing::Segments);
+        assert_eq!(timing("gpt-transcribe"), Timing::None);
+        // Real speech over music keeps its segment; silence and loops go.
+        let seg = |ns: f64, lp: f64, cr: f64| Segment { start: 0.0, end: 1.0, text: "x".into(), no_speech_prob: Some(ns), avg_logprob: Some(lp), compression_ratio: Some(cr) };
+        assert!(!seg(0.7, -0.4, 1.3).is_probably_hallucinated());
+        assert!(seg(0.95, -1.1, 1.3).is_probably_hallucinated());
+        assert!(seg(0.1, -0.3, 3.0).is_probably_hallucinated());
     }
 
     #[test]

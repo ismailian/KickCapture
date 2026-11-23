@@ -71,6 +71,32 @@ pub struct RawTranscript {
     pub text: String,
     pub phrases: Vec<Phrase>,
     pub words: Vec<TimedWord>,
+    /// The service returned timing (phrases may be empty: no speech).
+    pub timed: bool,
+}
+
+/// Word times estimated from phrase times, for phrases without them: each
+/// word gets a share of its phrase proportional to its length (a short
+/// pause after each). Good enough for captions that highlight the spoken
+/// word; exact times come from Whisper.
+pub fn interpolate_words(phrases: &[Phrase]) -> Vec<TimedWord> {
+    let mut out = Vec::new();
+    for p in phrases {
+        let words: Vec<&str> = p.text.split_whitespace().collect();
+        let span = (p.end - p.start).max(0.0);
+        if words.is_empty() || span <= 0.0 {
+            continue;
+        }
+        let weights: Vec<f64> = words.iter().map(|w| w.chars().count() as f64 + 1.5).collect();
+        let total: f64 = weights.iter().sum();
+        let mut t = p.start;
+        for (w, weight) in words.iter().zip(&weights) {
+            let d = span * weight / total;
+            out.push(TimedWord { start: t, end: t + d * 0.9, word: (*w).to_owned() });
+            t += d;
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -140,6 +166,7 @@ impl TranscriptionJob {
             text: String::new(),
             phrases: stream.phrases_between(from, to).cloned().collect(),
             words: stream.words_between(from, to).cloned().collect(),
+            timed: true,
         };
         // Times are already stream time: the empty audio starts at 0.
         job.finish(raw, snap)
@@ -175,9 +202,12 @@ impl TranscriptionJob {
         let offset = self.audio.start;
         let phrases: Vec<Phrase> =
             raw.phrases.iter().map(|p| Phrase { start: p.start + offset, end: p.end + offset, text: p.text.clone() }).collect();
-        let words: Vec<TimedWord> =
+        let mut words: Vec<TimedWord> =
             raw.words.iter().map(|w| TimedWord { start: w.start + offset, end: w.end + offset, word: w.word.clone() }).collect();
-        let timestamps = !phrases.is_empty();
+        let timestamps = raw.timed || !phrases.is_empty();
+        if timestamps && words.is_empty() {
+            words = interpolate_words(&phrases);
+        }
 
         let bounds = |r: &Range<usize>| (self.timeline.spans[r.start].start, self.timeline.spans[r.end - 1].end());
         let (base_s, base_e) = bounds(&self.base);
@@ -370,6 +400,16 @@ mod tests {
         assert_eq!((s, e), (95.8, 154.0), "the end gives way, the setup stays");
         let tighter = SnapOptions { max_shift: 8.0, max_len: 55.0 };
         assert_eq!(snap_bounds(100.0, 154.0, &phrases, tighter), (100.0, 154.0));
+    }
+
+    #[test]
+    fn word_times_are_estimated_inside_phrases() {
+        let w = interpolate_words(&[p(10.0, 12.0, "no way"), p(20.0, 20.0, "empty span"), p(30.0, 33.0, "a longer word")]);
+        assert_eq!(w.len(), 5);
+        assert_eq!(w[0].start, 10.0);
+        assert!(w[1].end <= 12.0 && w[1].start > w[0].end - 1e-9);
+        assert_eq!(w[2].word, "a");
+        assert!(w[4].end <= 33.0 && (w[4].end - w[4].start) > (w[2].end - w[2].start), "longer words last longer");
     }
 
     #[test]

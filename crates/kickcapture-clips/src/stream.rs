@@ -49,9 +49,13 @@ pub struct StreamTranscript {
     pub created_at: DateTime<Utc>,
     pub recording_id: String,
     pub duration: f64,
-    /// `true`: phrases and words carry real timestamps (Whisper). `false`:
-    /// one phrase per chunk, timed by the chunk (text-only models).
+    /// `true`: phrases and words are timed (by the model, or by short
+    /// speech chunks for text-only models). `false`: long chunks only.
     pub timestamps: bool,
+    /// Some times are estimates: phrases timed by their chunk, words by
+    /// their length. Exact with Whisper.
+    #[serde(default)]
+    pub estimated: bool,
     pub chunks: Vec<(f64, f64)>,
     pub phrases: Vec<Phrase>,
     pub words: Vec<TimedWord>,
@@ -114,7 +118,7 @@ struct ChunkResult {
     end: f64,
     model: String,
     language: Option<String>,
-    /// Phrases carry real timestamps.
+    /// Phrases carry timestamps from the model.
     timed: bool,
     text: String,
     phrases: Vec<Phrase>,
@@ -269,8 +273,8 @@ impl StreamJob {
             let (s, e) = shift(p.start, p.end);
             phrases.push(Phrase { start: s, end: e, text: p.text.trim().to_owned() });
         }
-        let timed = !phrases.is_empty();
-        let words = raw
+        let timed = raw.timed || !phrases.is_empty();
+        let words: Vec<TimedWord> = raw
             .words
             .iter()
             .map(|w| {
@@ -283,6 +287,8 @@ impl StreamJob {
         if !timed && !raw.text.trim().is_empty() {
             phrases.push(Phrase { start: c.start, end: c.end, text: raw.text.trim().to_owned() });
         }
+        // Words the model did not time get estimated times.
+        let words = if words.is_empty() { crate::transcript::interpolate_words(&phrases) } else { words };
         let text = phrases.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
         let result = ChunkResult {
             start: c.start,
@@ -292,9 +298,15 @@ impl StreamJob {
             timed,
             text,
             phrases,
-            words: if timed { words } else { Vec::new() },
+            words,
         };
         write_json(&self.part(i), &result)
+    }
+
+    /// Phrases and words of a saved chunk (for progress reports).
+    pub fn chunk_counts(&self, i: usize) -> Option<(usize, usize, bool)> {
+        let r: ChunkResult = serde_json::from_slice(&std::fs::read(self.part(i)).ok()?).ok()?;
+        Some((r.phrases.len(), r.words.len(), r.timed))
     }
 
     /// Merges the chunks into `transcript.json`. Fails while chunks are missing.
@@ -303,7 +315,8 @@ impl StreamJob {
         if !st.pending.is_empty() {
             return Err(Error::Recording(format!("{} chunk(s) are not transcribed yet", st.pending.len())));
         }
-        let (mut phrases, mut words, mut language, mut timestamps) = (Vec::new(), Vec::new(), None, false);
+        let (mut phrases, mut words, mut language) = (Vec::new(), Vec::new(), None);
+        let mut all_timed = true;
         let mut any_text = false;
         for (i, c) in self.plan.chunks.iter().enumerate() {
             if c.silent {
@@ -313,7 +326,7 @@ impl StreamJob {
             let bytes = std::fs::read(&p).map_err(|e| Error::io(format!("reading {}", p.display()), e))?;
             let r: ChunkResult =
                 serde_json::from_slice(&bytes).map_err(|e| Error::Recording(format!("{} is damaged: {e}", p.display())))?;
-            timestamps |= r.timed;
+            all_timed &= r.timed;
             any_text |= !r.text.is_empty();
             language = language.or(r.language);
             phrases.extend(r.phrases);
@@ -329,7 +342,10 @@ impl StreamJob {
             created_at: Utc::now(),
             recording_id: self.plan.recording_id.clone(),
             duration: self.timeline.duration,
-            timestamps,
+            // Short chunks (text-only models) time their text well enough
+            // for subtitles; long ones do not.
+            timestamps: all_timed || self.plan.max_len <= 15.0 + 1e-6,
+            estimated: !all_timed,
             chunks: self.plan.chunks.iter().map(|c| (c.start, c.end)).collect(),
             phrases,
             words,

@@ -7,7 +7,7 @@ use tracing::Level;
 use crate::{
     app::{App, BottomTab},
     engine::{FeedKind, JobState, lock},
-    theme::{self, Weight},
+    theme::{self, px, Weight},
 };
 
 #[derive(Debug, Default)]
@@ -31,7 +31,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                     app.logs.clear();
                 }
                 ui.checkbox(&mut app.bottom_ui.warnings_only, RichText::new("warnings").font(theme::font(12.0, Weight::Regular)));
-                ui.add(egui::TextEdit::singleline(&mut app.bottom_ui.log_filter).hint_text("filter").desired_width(160.0).font(theme::mono(11.5)));
+                ui.add(egui::TextEdit::singleline(&mut app.bottom_ui.log_filter).hint_text("filter").desired_width(px(160.0)).font(theme::mono(11.5)));
             }
             BottomTab::Jobs => {
                 if jobs_total > jobs_running && theme::ghost_button(ui, "Clear finished").clicked() {
@@ -46,7 +46,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     // Underline of the tab row.
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(r, CornerRadius::ZERO, theme::LINE);
-    ui.add_space(4.0);
+    ui.add_space(px(4.0));
     match app.bottom {
         BottomTab::Feed => feed(app, ui),
         BottomTab::Logs => logs(app, ui),
@@ -57,7 +57,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
 fn tab(ui: &mut Ui, current: &mut BottomTab, me: BottomTab, label: &str, count: Option<(&str, Color32)>) {
     let on = *current == me;
     let r = ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().item_spacing.x = px(6.0);
         let text = theme::spaced(label, 11.5, if on { theme::TEXT } else { theme::MUTED }, Weight::Bold);
         let resp = ui.add(egui::Label::new(text).sense(Sense::click()));
         if let Some((c, col)) = count {
@@ -68,12 +68,12 @@ fn tab(ui: &mut Ui, current: &mut BottomTab, me: BottomTab, label: &str, count: 
     let resp = r.inner.on_hover_cursor(egui::CursorIcon::PointingHand);
     if on {
         let rect = r.response.rect;
-        ui.painter().line_segment([rect.left_bottom() + vec2(0.0, 4.0), rect.right_bottom() + vec2(0.0, 4.0)], Stroke::new(2.0, theme::CYAN));
+        ui.painter().line_segment([rect.left_bottom() + vec2(0.0, px(4.0)), rect.right_bottom() + vec2(0.0, px(4.0))], Stroke::new(2.0, theme::CYAN));
     }
     if resp.clicked() {
         *current = me;
     }
-    ui.add_space(14.0);
+    ui.add_space(px(14.0));
 }
 
 fn feed(app: &mut App, ui: &mut Ui) {
@@ -85,7 +85,7 @@ fn feed(app: &mut App, ui: &mut Ui) {
         for it in items {
             ui.horizontal(|ui| {
                 ui.label(theme::m(it.at.format("%H:%M:%S").to_string(), 12.0, theme::MUTED));
-                ui.add_sized([120.0, 18.0], egui::Label::new(theme::m(it.channel.clone(), 12.0, theme::TEXT)).truncate());
+                ui.add_sized([px(120.0), px(18.0)], egui::Label::new(theme::m(it.channel.clone(), 12.0, theme::TEXT)).truncate());
                 let (t, c) = match it.kind {
                     FeedKind::Live => ("LIVE", theme::GREEN),
                     FeedKind::Offline => ("OFFLINE", theme::DIM),
@@ -95,7 +95,7 @@ fn feed(app: &mut App, ui: &mut Ui) {
                     FeedKind::Job => ("JOB", theme::CYAN_DIM),
                     FeedKind::Info => ("INFO", theme::LABEL),
                 };
-                ui.add_sized([64.0, 18.0], egui::Label::new(theme::m(t, 11.5, c)));
+                ui.add_sized([px(64.0), px(18.0)], egui::Label::new(theme::m(t, 11.5, c)));
                 ui.label(theme::m(it.text, 12.0, theme::TEXT_2));
             });
         }
@@ -124,8 +124,8 @@ fn logs(app: &mut App, ui: &mut Ui) {
                     Level::INFO => ("INFO", theme::CYAN_DIM),
                     _ => ("DEBUG", theme::DIM),
                 };
-                ui.add_sized([46.0, 16.0], egui::Label::new(theme::m(lv, 11.0, c)));
-                ui.add_sized([70.0, 16.0], egui::Label::new(theme::m(l.target.clone(), 11.0, theme::LABEL)).truncate());
+                ui.add_sized([px(46.0), px(16.0)], egui::Label::new(theme::m(lv, 11.0, c)));
+                ui.add_sized([px(70.0), px(16.0)], egui::Label::new(theme::m(l.target.clone(), 11.0, theme::LABEL)).truncate());
                 ui.add(egui::Label::new(theme::m(l.message.clone(), 11.5, theme::TEXT_2)).truncate()).on_hover_text(&l.message);
             });
         }
@@ -199,11 +199,11 @@ fn jobs(app: &mut App, ui: &mut Ui) {
                             let done = i < j.step || j.state == JobState::Done;
                             let cur = i == j.step && j.state == JobState::Running;
                             let color = if done { theme::CYAN } else if cur { theme::TEXT } else { theme::DIM };
-                            let (r, _) = ui.allocate_exact_size(vec2(10.0, 14.0), Sense::hover());
+                            let (r, _) = ui.allocate_exact_size(vec2(px(10.0), px(14.0)), Sense::hover());
                             if done || cur {
                                 theme::dot(ui.painter(), r.center(), if done { theme::CYAN } else { theme::AMBER }, 3.0);
                             } else {
-                                ui.painter().circle_stroke(r.center(), 3.0, Stroke::new(1.0, theme::DIM));
+                                ui.painter().circle_stroke(r.center(), px(3.0), Stroke::new(1.0, theme::DIM));
                             }
                             ui.label(RichText::new(format!("{}. {s}", i + 1)).font(theme::font(12.0, if cur { Weight::SemiBold } else { Weight::Regular })).color(color));
                             if i + 1 < j.steps.len() {
@@ -228,7 +228,7 @@ fn jobs(app: &mut App, ui: &mut Ui) {
                     ui.label(RichText::new(e).color(theme::RED_TEXT).font(theme::font(12.0, Weight::Regular)));
                 }
             });
-            ui.add_space(6.0);
+            ui.add_space(px(6.0));
         }
     });
 }

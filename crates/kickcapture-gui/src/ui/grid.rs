@@ -16,7 +16,7 @@ use crate::{
         MAX_SLOTS, SlotSource, SlotState, lock,
         preview::{HEIGHT, Preview, PreviewStatus, WIDTH},
     },
-    theme::{self, Icon, Weight},
+    theme::{self, px, Icon, Weight},
 };
 
 const COLS: usize = 3;
@@ -68,10 +68,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         .collect();
     app.grid.textures.retain(|id, _| cells.iter().any(|c| c.id == *id));
 
-    let gap = 10.0;
+    let gap = px(10.0);
     let avail = ui.available_size();
-    let cell_w = ((avail.x - gap * (COLS as f32 - 1.0)) / COLS as f32).max(160.0);
-    let cell_h = ((avail.y - gap * (ROWS as f32 - 1.0)) / ROWS as f32).max(120.0);
+    let cell_w = ((avail.x - gap * (COLS as f32 - 1.0)) / COLS as f32).max(px(160.0));
+    let cell_h = ((avail.y - gap * (ROWS as f32 - 1.0)) / ROWS as f32).max(px(120.0));
     let origin = ui.cursor().min;
     for i in 0..MAX_SLOTS {
         let (col, row) = (i % COLS, i / COLS);
@@ -147,10 +147,10 @@ fn cell(app: &mut App, ui: &mut Ui, rect: Rect, c: &CellView) {
     }
 
     // Top: REC · channel · source; quality on the right.
-    let top = Rect::from_min_size(rect.min, vec2(rect.width(), 34.0));
+    let top = Rect::from_min_size(rect.min, vec2(rect.width(), px(34.0)));
     p.rect_filled(top, CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, Color32::from_black_alpha(if has_frame { 150 } else { 0 }));
-    let mut x = rect.left() + 12.0;
-    let y = rect.top() + 17.0;
+    let mut x = rect.left() + px(12.0);
+    let y = rect.top() + px(17.0);
     let (badge, color) = match &c.state {
         SlotState::Recording => ("REC", theme::RED),
         SlotState::Starting => ("STARTING", theme::CYAN),
@@ -158,12 +158,12 @@ fn cell(app: &mut App, ui: &mut Ui, rect: Rect, c: &CellView) {
         SlotState::Failed(_) => ("FAILED", theme::RED),
     };
     let blink = matches!(c.state, SlotState::Recording) && (ui.input(|i| i.time) % 1.4) < 0.9;
-    theme::dot(&p, Pos2::new(x + 3.0, y), if blink || !matches!(c.state, SlotState::Recording) { color } else { color.gamma_multiply(0.35) }, 3.5);
-    x += 12.0;
+    theme::dot(&p, Pos2::new(x + px(3.0), y), if blink || !matches!(c.state, SlotState::Recording) { color } else { color.gamma_multiply(0.35) }, 3.5);
+    x += px(12.0);
     let g = p.layout_no_wrap(badge.into(), theme::mono_bold(11.0), color);
     let w = g.size().x;
     p.galley(Pos2::new(x, y - g.size().y / 2.0), g, color);
-    x += w + 10.0;
+    x += w + px(10.0);
     p.text(Pos2::new(x, y), egui::Align2::LEFT_CENTER, &c.channel, theme::font(14.0, Weight::Bold), theme::TEXT);
     let source = match c.source {
         SlotSource::Manual => "",
@@ -172,13 +172,13 @@ fn cell(app: &mut App, ui: &mut Ui, rect: Rect, c: &CellView) {
     };
     let view = c.live.as_ref().map(|l| l.view.borrow().clone());
     let quality = view.as_ref().and_then(|v| v.quality_label.clone()).unwrap_or_else(|| c.summary.clone());
-    p.text(Pos2::new(rect.right() - 12.0, y), egui::Align2::RIGHT_CENTER, quality, theme::mono(11.0), theme::TEXT_2);
+    p.text(Pos2::new(rect.right() - px(12.0), y), egui::Align2::RIGHT_CENTER, quality, theme::mono(11.0), theme::TEXT_2);
     if !source.is_empty() {
-        p.text(Pos2::new(rect.right() - 12.0, y + 14.0), egui::Align2::RIGHT_CENTER, source, theme::mono_bold(9.5), theme::CYAN);
+        p.text(Pos2::new(rect.right() - px(12.0), y + px(14.0)), egui::Align2::RIGHT_CENTER, source, theme::mono_bold(9.5), theme::CYAN);
     }
 
     // Bottom: stats, status and actions.
-    let bottom = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 58.0), rect.max);
+    let bottom = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - px(58.0)), rect.max);
     p.rect_filled(bottom, CornerRadius { nw: 0, ne: 0, sw: 8, se: 8 }, Color32::from_black_alpha(if has_frame { 170 } else { 0 }));
     match &c.state {
         SlotState::Recording | SlotState::Starting => {
@@ -208,16 +208,16 @@ fn cell(app: &mut App, ui: &mut Ui, rect: Rect, c: &CellView) {
                     stats.push((format!("{} chat", m.chat_messages), theme::MUTED));
                 }
                 // As many stats as fit left of the buttons.
-                let limit = rect.right() - 12.0;
-                let mut sx = rect.left() + 12.0;
+                let limit = rect.right() - px(12.0);
+                let mut sx = rect.left() + px(12.0);
                 for (t, col) in stats {
                     let g = p.layout_no_wrap(t, theme::mono(11.5), col);
                     let w = g.size().x;
                     if sx + w > limit {
                         break;
                     }
-                    p.galley(Pos2::new(sx, bottom.top() + 8.0), g, col);
-                    sx += w + 12.0;
+                    p.galley(Pos2::new(sx, bottom.top() + px(8.0)), g, col);
+                    sx += w + px(12.0);
                 }
             }
             let status = view
@@ -231,12 +231,12 @@ fn cell(app: &mut App, ui: &mut Ui, rect: Rect, c: &CellView) {
                 })
                 .unwrap_or_else(|| format!("started {}s ago", c.started.elapsed().as_secs()));
             // One line, clear of the buttons.
-            let g = p.layout(status, theme::font(11.5, Weight::Regular), theme::MUTED, (rect.width() - 110.0).max(40.0));
+            let g = p.layout(status, theme::font(11.5, Weight::Regular), theme::MUTED, (rect.width() - px(110.0)).max(px(40.0)));
             let first: String = g.rows.first().map(|r| r.text()).unwrap_or_default();
             let more = if g.rows.len() > 1 { "…" } else { "" };
-            p.text(Pos2::new(rect.left() + 12.0, bottom.top() + 34.0), egui::Align2::LEFT_TOP, format!("{}{more}", first.trim_end()), theme::font(11.5, Weight::Regular), theme::MUTED);
+            p.text(Pos2::new(rect.left() + px(12.0), bottom.top() + px(34.0)), egui::Align2::LEFT_TOP, format!("{}{more}", first.trim_end()), theme::font(11.5, Weight::Regular), theme::MUTED);
             // Actions (bottom right).
-            let mut ui_actions = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(rect.right() - 80.0, bottom.top() + 22.0), Pos2::new(rect.right() - 10.0, bottom.bottom() - 6.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            let mut ui_actions = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(rect.right() - px(80.0), bottom.top() + px(22.0)), Pos2::new(rect.right() - px(10.0), bottom.bottom() - px(6.0)))).layout(egui::Layout::right_to_left(egui::Align::Center)));
             let stop_tip = if c.source == SlotSource::Watch { "Stop recording and stop watching this channel" } else { "Stop recording (finishes in-flight segments)" };
             if theme::icon_button(&mut ui_actions, Icon::Stop, stop_tip, theme::RED).clicked() {
                 if c.source == SlotSource::Watch {
@@ -258,14 +258,14 @@ fn cell(app: &mut App, ui: &mut Ui, rect: Rect, c: &CellView) {
         SlotState::Finished(report) => {
             let line = format!("{} · {}", format_hms(Duration::from_secs_f64(report.duration_secs.max(0.0))), format_bytes(report.bytes));
             let missing = if report.missing > 0 { format!("{} missing", report.missing) } else { "no gaps".into() };
-            let center = video.center() - vec2(0.0, 20.0);
-            theme::centered_text(&p, Rect::from_center_size(center - vec2(0.0, 22.0), vec2(video.width(), 18.0)), &report.status.label().to_uppercase(), theme::mono_bold(12.0), if report.missing > 0 { theme::AMBER } else { theme::GREEN });
-            theme::centered_text(&p, Rect::from_center_size(center, vec2(video.width(), 18.0)), &format!("{line} · {missing}"), theme::mono(11.5), theme::TEXT_2);
-            theme::centered_text(&p, Rect::from_center_size(center + vec2(0.0, 20.0), vec2(video.width(), 18.0)), &report.end_reason.to_string(), theme::font(11.5, Weight::Regular), theme::MUTED);
+            let center = video.center() - vec2(0.0, px(20.0));
+            theme::centered_text(&p, Rect::from_center_size(center - vec2(0.0, px(22.0)), vec2(video.width(), px(18.0))), &report.status.label().to_uppercase(), theme::mono_bold(12.0), if report.missing > 0 { theme::AMBER } else { theme::GREEN });
+            theme::centered_text(&p, Rect::from_center_size(center, vec2(video.width(), px(18.0))), &format!("{line} · {missing}"), theme::mono(11.5), theme::TEXT_2);
+            theme::centered_text(&p, Rect::from_center_size(center + vec2(0.0, px(20.0)), vec2(video.width(), px(18.0))), &report.end_reason.to_string(), theme::font(11.5, Weight::Regular), theme::MUTED);
             let dir = report.dir.clone();
             let mut row = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(Rect::from_min_max(Pos2::new(rect.left() + 10.0, bottom.top() + 14.0), Pos2::new(rect.right() - 10.0, bottom.bottom() - 8.0)))
+                    .max_rect(Rect::from_min_max(Pos2::new(rect.left() + px(10.0), bottom.top() + px(14.0)), Pos2::new(rect.right() - px(10.0), bottom.bottom() - px(8.0))))
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
             let clip_ok = report.outputs.iter().any(|o| o.filename.ends_with(".ts"));
@@ -285,12 +285,12 @@ fn cell(app: &mut App, ui: &mut Ui, rect: Rect, c: &CellView) {
             });
         }
         SlotState::Failed(why) => {
-            let g = p.layout(why.clone(), theme::font(12.0, Weight::Regular), theme::RED_TEXT, video.width() - 40.0);
+            let g = p.layout(why.clone(), theme::font(12.0, Weight::Regular), theme::RED_TEXT, video.width() - px(40.0));
             let pos = video.center() - g.size() / 2.0;
             p.galley(pos, g, theme::RED_TEXT);
             let mut row = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(Rect::from_min_max(Pos2::new(rect.left() + 10.0, bottom.top() + 14.0), Pos2::new(rect.right() - 10.0, bottom.bottom() - 8.0)))
+                    .max_rect(Rect::from_min_max(Pos2::new(rect.left() + px(10.0), bottom.top() + px(14.0)), Pos2::new(rect.right() - px(10.0), bottom.bottom() - px(8.0))))
                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
             );
             if theme::icon_button(&mut row, Icon::Close, "Remove from the grid", theme::MUTED).clicked() {
@@ -310,12 +310,12 @@ fn empty_cell(ui: &mut Ui, rect: Rect, i: usize) {
     let r = rect.shrink(1.0);
     let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
     for w in pts.windows(2) {
-        p.extend(egui::Shape::dashed_line(&[w[0], w[1]], Stroke::new(1.0, theme::LINE_2), 6.0, 5.0));
+        p.extend(egui::Shape::dashed_line(&[w[0], w[1]], Stroke::new(1.0, theme::LINE_2), px(6.0), px(5.0)));
     }
-    theme::centered_text(&p, Rect::from_center_size(rect.center() - vec2(0.0, 10.0), vec2(rect.width(), 16.0)), &format!("SLOT {}", i + 1), theme::mono_bold(11.0), theme::DIM);
+    theme::centered_text(&p, Rect::from_center_size(rect.center() - vec2(0.0, px(10.0)), vec2(rect.width(), px(16.0))), &format!("SLOT {}", i + 1), theme::mono_bold(11.0), theme::DIM);
     theme::centered_text(
         &p,
-        Rect::from_center_size(rect.center() + vec2(0.0, 10.0), vec2(rect.width(), 16.0)),
+        Rect::from_center_size(rect.center() + vec2(0.0, px(10.0)), vec2(rect.width(), px(16.0))),
         "right-click a live channel to record",
         theme::font(11.5, Weight::Regular),
         theme::DIM,

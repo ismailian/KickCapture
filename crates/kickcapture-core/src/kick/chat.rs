@@ -116,13 +116,60 @@ pub async fn capture_chat(
     metrics: Arc<Metrics>,
     cancel: CancellationToken,
 ) {
-    let mut writer = match ChatWriter::open(out).await {
+    let writer = match ChatWriter::open(out).await {
         Ok(w) => w,
         Err(e) => {
             tracing::warn!(error = %e, "chat capture disabled");
             return;
         }
     };
+    run_chat(http, source, Sink::File(writer), metrics, cancel).await;
+}
+
+/// Follows the chat of `channel` live: every line (messages and connection
+/// changes) goes to `tx`, until `cancel` fires or the receiver is dropped.
+/// Same connection, reconnects and de-duplication as [`capture_chat`].
+pub async fn follow_chat(
+    http: HttpClient,
+    source: ChatSource,
+    tx: tokio::sync::mpsc::UnboundedSender<ChatLine>,
+    cancel: CancellationToken,
+) {
+    let stop = cancel.child_token();
+    let watch_rx = {
+        let (tx2, stop2) = (tx.clone(), stop.clone());
+        tokio::spawn(async move {
+            tx2.closed().await;
+            stop2.cancel();
+        })
+    };
+    run_chat(http, source, Sink::Channel(tx), Arc::new(Metrics::new()), stop).await;
+    watch_rx.abort();
+}
+
+/// Where chat lines go.
+enum Sink {
+    File(ChatWriter),
+    Channel(tokio::sync::mpsc::UnboundedSender<ChatLine>),
+}
+
+impl Sink {
+    async fn write(&mut self, line: &ChatLine) -> Result<()> {
+        match self {
+            Self::File(w) => w.write(line).await,
+            Self::Channel(tx) => tx.send(line.clone()).map_err(|_| Error::Cancelled),
+        }
+    }
+
+    async fn finish(self) -> Result<()> {
+        match self {
+            Self::File(w) => w.finish().await,
+            Self::Channel(_) => Ok(()),
+        }
+    }
+}
+
+async fn run_chat(http: HttpClient, source: ChatSource, mut writer: Sink, metrics: Arc<Metrics>, cancel: CancellationToken) {
     let client = Client { http, endpoints: source.endpoints, channel: source.channel };
     let mut ids: Option<ChatIds> = None;
     let mut seen = Dedup::default();
@@ -229,7 +276,7 @@ impl Client {
     async fn run(
         &self,
         ids: ChatIds,
-        writer: &mut ChatWriter,
+        writer: &mut Sink,
         seen: &mut Dedup,
         metrics: &Metrics,
         was_connected: &mut bool,
