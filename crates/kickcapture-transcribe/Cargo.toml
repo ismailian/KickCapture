@@ -1,0 +1,24 @@
+[package]
+name = "kickcapture-transcribe"
+description = "Speech-to-text for KickCapture clips (OpenAI transcription API)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+reqwest = { workspace = true, features = ["multipart"] }
+tokio.workspace = true
+tokio-util.workspace = true
+url.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+fastrand.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

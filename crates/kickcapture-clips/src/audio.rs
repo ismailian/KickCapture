@@ -1,9 +1,15 @@
-//! Loudness of the recording's audio, per [`HOP_SECONDS`], on the stream
-//! timeline. Audio is decoded segment by segment with one continuous AAC
-//! decoder; each segment's samples are placed from that segment's start, so
-//! small duration mismatches never accumulate.
+//! The recording's audio on the stream timeline: loudness per
+//! [`HOP_SECONDS`] for detection, and mono samples of a time range for
+//! transcription.
+//!
+//! Audio is decoded segment by segment with one continuous AAC decoder; each
+//! segment's samples are placed from that segment's start, so small duration
+//! mismatches never accumulate.
 
-use std::io::{Read, Seek, SeekFrom};
+use std::{
+    io::{Read, Seek, SeekFrom},
+    ops::Range,
+};
 
 use symphonia::core::{
     audio::SampleBuffer,
@@ -23,11 +29,9 @@ type FormatDecoder = (Box<dyn Decoder>, (u8, u32, u8));
 /// Level reported for silence and for stretches without audio.
 pub const SILENCE_DB: f32 = -100.0;
 
-/// Mean loudness (dBFS) of each half-second bin of the stream timeline.
-pub fn loudness(timeline: &Timeline) -> Result<Vec<f32>> {
-    let bins = (timeline.duration / HOP_SECONDS).ceil() as usize;
-    let mut energy = vec![0f64; bins];
-    let mut count = vec![0u64; bins];
+/// Decodes the segments `spans` (indices into the timeline) and calls
+/// `sink(stream_time, mono_sample, sample_rate)` for every sample.
+fn decode(timeline: &Timeline, spans: Range<usize>, mut sink: impl FnMut(f64, f32, u32)) -> Result<()> {
     let mut file = std::fs::File::open(&timeline.output)
         .map_err(|e| Error::io(format!("opening {}", timeline.output.display()), e))?;
     let mut demux = AudioDemuxer::default();
@@ -36,7 +40,7 @@ pub fn loudness(timeline: &Timeline) -> Result<Vec<f32>> {
     let mut es = Vec::new();
     let mut decoded_frames = 0u64;
     let mut failures = 0u64;
-    for span in &timeline.spans {
+    for span in timeline.spans.get(spans).unwrap_or_default() {
         buf.resize(span.size as usize, 0);
         file.seek(SeekFrom::Start(span.offset))
             .and_then(|_| file.read_exact(&mut buf))
@@ -66,17 +70,13 @@ pub fn loudness(timeline: &Timeline) -> Result<Vec<f32>> {
             let mut samples = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
             samples.copy_interleaved_ref(decoded);
             let channels = spec.channels.count().max(1);
-            let rate = f64::from(spec.rate.max(1));
+            let rate = spec.rate.max(1);
             for (i, chunk) in samples.samples().chunks_exact(channels).enumerate() {
-                let t = span.start + (sample_index + i as u64) as f64 / rate;
+                let t = span.start + (sample_index + i as u64) as f64 / f64::from(rate);
                 if t >= span.end() + 0.25 {
                     break; // audio running past its segment: ignore the overhang
                 }
-                let bin = (t / HOP_SECONDS) as usize;
-                let Some(e) = energy.get_mut(bin) else { break };
-                let mono = chunk.iter().sum::<f32>() / channels as f32;
-                *e += f64::from(mono * mono);
-                count[bin] += 1;
+                sink(t, chunk.iter().sum::<f32>() / channels as f32, rate);
             }
             sample_index += frames;
             decoded_frames += 1;
@@ -88,11 +88,64 @@ pub fn loudness(timeline: &Timeline) -> Result<Vec<f32>> {
     if failures > 0 {
         tracing::debug!(failures, "skipped damaged audio frames");
     }
+    Ok(())
+}
+
+/// Mean loudness (dBFS) of each half-second bin of the stream timeline.
+pub fn loudness(timeline: &Timeline) -> Result<Vec<f32>> {
+    let bins = (timeline.duration / HOP_SECONDS).ceil() as usize;
+    let mut energy = vec![0f64; bins];
+    let mut count = vec![0u64; bins];
+    decode(timeline, 0..timeline.spans.len(), |t, s, _| {
+        let bin = (t / HOP_SECONDS) as usize;
+        if let Some(e) = energy.get_mut(bin) {
+            *e += f64::from(s * s);
+            count[bin] += 1;
+        }
+    })?;
     Ok(energy
         .iter()
         .zip(&count)
         .map(|(&e, &n)| if n == 0 || e <= 0.0 { SILENCE_DB } else { (10.0 * (e / n as f64).log10()).max(f64::from(SILENCE_DB)) as f32 })
         .collect())
+}
+
+/// Mono audio of the segments `spans`: the samples, their rate, and the
+/// stream time of the first sample.
+#[derive(Debug, Clone)]
+pub struct MonoAudio {
+    pub samples: Vec<f32>,
+    pub sample_rate: u32,
+    pub start: f64,
+}
+
+impl MonoAudio {
+    pub fn duration(&self) -> f64 {
+        self.samples.len() as f64 / f64::from(self.sample_rate.max(1))
+    }
+}
+
+/// Decodes the segments `spans` to mono samples placed on a continuous grid
+/// starting at the first segment (gaps inside the range are silence).
+pub fn mono(timeline: &Timeline, spans: Range<usize>) -> Result<MonoAudio> {
+    let start = timeline.spans.get(spans.start).map_or(0.0, |s| s.start);
+    let mut samples = Vec::new();
+    let mut sample_rate = 0;
+    decode(timeline, spans, |t, s, rate| {
+        if sample_rate == 0 {
+            sample_rate = rate;
+        }
+        let i = ((t - start) * f64::from(sample_rate)).round();
+        if i < 0.0 {
+            return;
+        }
+        let i = i as usize;
+        if i >= samples.len() {
+            samples.resize(i + 1, 0.0);
+        }
+        samples[i] = s;
+    })?;
+    Ok(MonoAudio { samples, sample_rate: sample_rate.max(1), start })
 }
 
 fn make_decoder((profile, rate, channels): (u8, u32, u8)) -> Result<Box<dyn Decoder>> {

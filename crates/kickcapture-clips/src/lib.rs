@@ -7,6 +7,8 @@
 //! chat      chat.ndjson -> message rate and hype per 0.5 s
 //! detect    relative loudness + chat spikes -> ranked moments
 //! clips     moments -> segment-aligned byte ranges -> clips/NN/clip.ts
+//! transcript  clip audio for speech-to-text; transcript.json, clip.srt,
+//!             cuts moved out to sentence boundaries
 //! ```
 //!
 //! Cuts are lossless: a clip is a run of whole segments copied out of
@@ -22,6 +24,7 @@ pub mod clips;
 pub mod detect;
 pub mod error;
 pub mod timeline;
+pub mod transcript;
 mod ts;
 
 pub use clips::{CLIP_FILE, CLIP_INFO, CLIPS_DIR, ClipInfo, ClipOptions, MakeReport, make_clips};

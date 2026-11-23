@@ -2,7 +2,7 @@ KickCapture
 
 «A native Rust CLI application for capturing Kick livestreams directly from their HLS delivery streams and saving them locally without screen recording, transcoding, or external media executables.»
 
-Project status: MVP + monitoring + live assembly + Linux build + YouTube publishing + chat capture + clip detection implemented (v0.6.0)
+Project status: MVP + monitoring + live assembly + Linux build + YouTube publishing + chat capture + clip detection + transcription implemented (v0.7.1)
 Language: Rust
 
 ---
@@ -39,6 +39,8 @@ Quick start
     kickcapture config init | path | show         # create / locate / print the configuration
     kickcapture clips recordings/xqc/2026-11-19_18-30-00          # find highlights -> clips/01, 02, ...
     kickcapture clips recordings/xqc/2026-11-19_18-30-00 --list   # show them again
+    kickcapture transcribe recordings/xqc/2026-11-19_18-30-00     # all its clips (OPENAI_API_KEY)
+    kickcapture transcribe <clip dir> --model gpt-transcribe --language en
     kickcapture youtube login                     # sign in to YouTube once (browser); also: logout, status
     kickcapture publish recordings/xqc/2026-11-19_18-30-00/clips/03 --privacy unlisted
     kickcapture publish <clip dir> <clip dir> --title "{channel}: {title} #{clip}" --tags kick,xqc
@@ -85,8 +87,24 @@ for you to review; nothing is published automatically.
 - Output: `clips/NN/clip.ts` plus `clip.json` (time in the stream, wall-clock time, score, loudness
   excess, chat ratio, the chat's top words and a sample of messages) and `clips/index.json`.
   Re-running refuses to overwrite clips you may have reviewed unless `--force`.
-- Not yet: transcription (Whisper) to snap cuts to sentence boundaries, and FFmpeg rendering
-  (burned-in captions, 9:16). See docs/clipping-plan.md.
+- Not yet: FFmpeg rendering (burned-in captions, 9:16 for Shorts). See docs/clipping-plan.md.
+
+Transcription (crate `kickcapture-transcribe`, `kickcapture transcribe <clip or recording>...`) sends
+each clip's audio to the OpenAI transcription API and writes `transcript.json` next to `clip.ts`. The
+API key comes from `OPENAI_API_KEY` (or `transcription.api_key`) and is never logged. `--model`
+switches freely between models (default `transcription.model = "whisper-1"`):
+- `whisper-1` returns phrase and word timestamps, so it also writes `clip.srt` subtitles and moves
+  cuts that land mid-sentence out to the sentence boundary. The clip is sent with
+  `transcription.context_seconds` (8 s) of audio on each side; a cut inside a phrase moves out by at
+  most that much (whole segments, never past 60 s; the end gives way before the start), and clip.ts
+  is re-cut losslessly. clip.json keeps the first cut in `original`. `--no-snap` (or
+  `snap_to_sentences = false`) keeps cuts. OpenAI lists whisper-1 as deprecated (shutdown 2027-02-26).
+- `gpt-transcribe`, `gpt-4o-transcribe`, `gpt-4o-mini-transcribe` return text only (the API offers
+  no timestamps for them): transcript.json gets the text; there is no clip.srt and no snapping.
+- Audio goes up as 48 kHz mono WAV (a 60 s clip with context is about 7 MB, under the API's 25 MB
+  limit). The prompt names the channel and stream title, which helps with names. Rate limits and
+  server errors are retried; clips that already have a transcript are skipped unless `--force`; a
+  published clip is never re-cut (it must keep matching its video).
 
 YouTube publishing (crate `kickcapture-youtube`, `kickcapture publish <path>...`) is always started by
 you; nothing is uploaded automatically. A path is a clip directory (`clips/NN`: its clip.ts) or a
@@ -140,6 +158,7 @@ Workspace layout (implementation)
       inspect     streaming TS (PCR duration, CC errors) / MP4 box analysis
       monitor     lock-free metrics
     crates/kickcapture-clips  lib: timeline, TS audio demux + AAC decode, loudness/chat signals, cutting
+    crates/kickcapture-transcribe  lib: OpenAI transcription client (Whisper / GPT models), WAV encoding
     crates/kickcapture-youtube  lib: OAuth (loopback + PKCE), token store, resumable uploads, metadata
     crates/kickcapture-cli    binary: clap commands, in-place progress display, logging
 

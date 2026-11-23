@@ -6,6 +6,7 @@ mod args;
 mod clips;
 mod commands;
 mod logging;
+mod transcribe;
 mod ui;
 mod watch;
 mod youtube;
@@ -49,6 +50,7 @@ fn main() -> ExitCode {
             Command::Inspect(args) => commands::inspect_cmd(args).await,
             Command::Recover(args) => commands::recover(settings, args, banner).await,
             Command::Clips(args) => clips::clips_cmd(args).await,
+            Command::Transcribe(args) => transcribe::transcribe_cmd(settings, args).await,
             Command::Publish(args) => youtube::publish_cmd(settings, config_path, args).await,
             Command::Youtube(cmd) => youtube::youtube_cmd(settings, config_path, cmd).await,
             Command::Config(cmd) => commands::config_cmd(config_path, cmd),

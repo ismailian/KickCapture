@@ -217,3 +217,157 @@ fn unusable_recordings_are_refused() {
     assert!(err.to_string().contains("does not match"), "{err}");
     assert!(!tmp.path().join(CLIPS_DIR).exists());
 }
+
+mod transcription {
+    use kickcapture_clips::transcript::{
+        ClipTranscript, Phrase, RawTranscript, SUBTITLES_FILE, SnapOptions, TimedWord, TranscriptionJob,
+    };
+
+    use super::*;
+
+    const SNAP: SnapOptions = SnapOptions { max_shift: 8.0, max_len: 60.0 };
+
+    /// A recording with its clips; returns the recording bytes and clip 01's dir.
+    fn clipped(tmp: &Path) -> (Vec<u8>, PathBuf) {
+        let rec = recording(tmp, &[]);
+        let report = make_clips(tmp, &opts()).unwrap();
+        (rec, report.clips[0].0.clone())
+    }
+
+    #[test]
+    fn prepares_the_clip_audio_with_context() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, clip) = clipped(tmp.path());
+        let info = ClipInfo::load(&clip).unwrap();
+
+        let plain = TranscriptionJob::prepare(&clip, 0.0).unwrap();
+        assert_eq!(plain.audio.sample_rate, 48_000);
+        assert_eq!(plain.audio.start, info.start);
+        assert!((plain.audio.duration() - info.duration).abs() < 0.1, "{} vs {}", plain.audio.duration(), info.duration);
+
+        let wide = TranscriptionJob::prepare(&clip, 5.0).unwrap();
+        assert!(wide.audio.start <= info.start - 4.0 && wide.audio.start >= info.start - 6.0, "{}", wide.audio.start);
+        assert!(wide.audio.duration() >= info.duration + 9.0, "{}", wide.audio.duration());
+        // The burst at 20-23 s is in the audio, loud, at the right place.
+        let at = |t: f64| {
+            let i = ((t - wide.audio.start) * 48_000.0) as usize;
+            wide.audio.samples[i..i + 4800].iter().map(|s| s * s).sum::<f32>() / 4800.0
+        };
+        assert!(at(21.0) > 100.0 * at(info.start.max(1.0) - 1.0), "burst louder than the lead-in");
+    }
+
+    #[test]
+    fn a_cut_sentence_moves_the_cut_and_writes_subtitles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (rec, clip) = clipped(tmp.path());
+        let before = ClipInfo::load(&clip).unwrap();
+        let job = TranscriptionJob::prepare(&clip, 8.0).unwrap();
+        let a0 = job.audio.start;
+        // A sentence starts 3 s before the clip and runs into it.
+        let raw = RawTranscript {
+            model: "whisper-1".into(),
+            language: Some("english".into()),
+            text: "So listen to this. No way!".into(),
+            phrases: vec![
+                Phrase { start: before.start - 3.0 - a0, end: before.start + 1.5 - a0, text: "So listen to this.".into() },
+                Phrase { start: before.peak - a0, end: before.peak + 1.0 - a0, text: "No way!".into() },
+            ],
+            words: vec![TimedWord { start: before.peak - a0, end: before.peak + 0.4 - a0, word: "No".into() }],
+        };
+
+        let report = job.finish(raw, Some(SNAP)).unwrap();
+
+        let (old_s, _, new_s, new_e) = report.snapped.expect("re-cut");
+        assert_eq!(old_s, before.start);
+        assert!(new_s <= before.start - 3.0 && new_s >= before.start - 6.0, "{new_s}");
+        assert_eq!(new_e, before.end, "the end did not need to move");
+        let after = ClipInfo::load(&clip).unwrap();
+        assert_eq!(after.original, Some((before.start, before.end)));
+        assert_eq!((after.start, after.end), (new_s, new_e));
+        assert!(after.segments.len() > before.segments.len());
+        // Still byte-exact: the new first segment's offset in the recording.
+        let first = after.segments[0].1;
+        let offset: usize = (0..first).map(|s| std::fs::metadata(format!("{FIXTURE}/seg{s:03}.ts")).unwrap().len() as usize).sum();
+        let bytes = std::fs::read(clip.join(CLIP_FILE)).unwrap();
+        assert_eq!(bytes[..], rec[offset..offset + bytes.len()]);
+
+        let t = ClipTranscript::load(&clip).unwrap().unwrap();
+        assert!(t.timestamps);
+        assert_eq!(t.phrases.len(), 2);
+        let shift = before.start - 3.0 - new_s;
+        assert!((t.phrases[0].start - shift).abs() < 1e-6, "clip-relative times: {}", t.phrases[0].start);
+        assert!((t.words[0].start - (before.peak - new_s)).abs() < 1e-6);
+        assert_eq!(t.text, "So listen to this. No way!");
+        let srt = std::fs::read_to_string(clip.join(SUBTITLES_FILE)).unwrap();
+        assert!(srt.contains("So listen to this.") && srt.contains(" --> "), "{srt}");
+    }
+
+    #[test]
+    fn snapping_again_gives_the_same_cut() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, clip) = clipped(tmp.path());
+        let first = ClipInfo::load(&clip).unwrap();
+        let run = |clip: &Path| {
+            let job = TranscriptionJob::prepare(clip, 8.0).unwrap();
+            let a0 = job.audio.start;
+            // The same sentence, across the *original* start, every time.
+            let raw = RawTranscript {
+                model: "whisper-1".into(),
+                text: "So listen to this.".into(),
+                phrases: vec![Phrase { start: first.start - 3.0 - a0, end: first.start + 1.5 - a0, text: "So listen to this.".into() }],
+                ..RawTranscript::default()
+            };
+            job.finish(raw, Some(SNAP)).unwrap();
+            ClipInfo::load(clip).unwrap()
+        };
+        let once = run(&clip);
+        let twice = run(&clip);
+        assert!(once.start < first.start);
+        assert_eq!((twice.start, twice.end), (once.start, once.end), "no ratchet");
+        assert_eq!(twice.original, Some((first.start, first.end)));
+
+        // A transcript with no cut sentence puts the clip back to its first cut.
+        let job = TranscriptionJob::prepare(&clip, 8.0).unwrap();
+        let raw = RawTranscript {
+            model: "whisper-1".into(),
+            text: "Hi.".into(),
+            phrases: vec![Phrase { start: first.peak - job.audio.start, end: first.peak + 1.0 - job.audio.start, text: "Hi.".into() }],
+            ..RawTranscript::default()
+        };
+        let report = job.finish(raw, Some(SNAP)).unwrap();
+        assert!(report.snapped.is_none());
+        let back = ClipInfo::load(&clip).unwrap();
+        assert_eq!((back.start, back.end, back.original), (first.start, first.end, None));
+    }
+
+    #[test]
+    fn text_only_models_change_nothing_but_the_transcript() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, clip) = clipped(tmp.path());
+        let before_bytes = std::fs::read(clip.join(CLIP_FILE)).unwrap();
+        std::fs::write(clip.join(SUBTITLES_FILE), "stale").unwrap();
+        let job = TranscriptionJob::prepare(&clip, 0.0).unwrap();
+        let raw = RawTranscript { model: "gpt-transcribe".into(), text: " No way! ".into(), ..RawTranscript::default() };
+
+        let report = job.finish(raw, Some(SNAP)).unwrap();
+
+        assert!(report.snapped.is_none());
+        assert_eq!(std::fs::read(clip.join(CLIP_FILE)).unwrap(), before_bytes);
+        let t = ClipTranscript::load(&clip).unwrap().unwrap();
+        assert!(!t.timestamps && t.phrases.is_empty());
+        assert_eq!(t.text, "No way!");
+        assert!(!clip.join(SUBTITLES_FILE).exists(), "no subtitles without timestamps");
+    }
+
+    #[test]
+    fn not_a_clip_or_a_foreign_clip_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, clip) = clipped(tmp.path());
+        assert!(TranscriptionJob::prepare(tmp.path(), 0.0).is_err());
+        let mut info = ClipInfo::load(&clip).unwrap();
+        info.recording_id = "someone-else".into();
+        std::fs::write(clip.join("clip.json"), serde_json::to_vec(&info).unwrap()).unwrap();
+        let err = TranscriptionJob::prepare(&clip, 0.0).unwrap_err();
+        assert!(err.to_string().contains("does not belong"), "{err}");
+    }
+}

@@ -1,11 +1,13 @@
 # Clipping pipeline: design plan
 
-Status: steps 1 and 2 of the build order are implemented (v0.6.0); steps 3 to 5 are planned.
+Status: steps 1 to 3 of the build order are implemented (v0.7.0; step 3 clip-based); steps 4 and 5 are planned.
 
 ## Decisions
 
 - **Chat is used** as a detection signal, recorded during `record` / `watch`.
 - **FFmpeg may be used for rendering** (captions, 9:16). Recording and cutting stay pure Rust.
+- **Transcription uses the OpenAI API**, with the model as a parameter (`whisper-1` or the GPT
+  transcription models). Clip-based first: only clips (plus context) are sent.
 - **Publishing is manual.** Every clip is reviewed by hand; `kickcapture publish <clip or recording>`
   is the only way anything reaches YouTube. Automatic uploads (`--upload`, `auto_upload`) were removed.
 
@@ -126,7 +128,7 @@ If these are other people's streams, uploading clips will probably bring Content
 
 1. **Done (v0.6.0):** audio extraction, loudness detection and lossless segment-boundary cutting into `clips/` (`kickcapture clips <dir>`).
 2. **Done (v0.6.0):** chat recording during the recording (`chat.ndjson`), used as a detection signal.
-3. **Whisper transcription,** sentence-boundary snapping, and an `.srt` file per clip.
+3. **Done (v0.7.0), clip-based:** OpenAI transcription (`kickcapture transcribe`), sentence-boundary snapping and `clip.srt`. Timestamps need `whisper-1`; the GPT models return text only. Whole-stream transcription (finding moments from speech) is still open.
 4. **AI language-model ranking** (it can also write YouTube titles), plus the review page.
 5. **Rendering** captions and 9:16 with FFmpeg, then uploading as Shorts.
 
@@ -154,4 +156,6 @@ If these are other people's streams, uploading clips will probably bring Content
 ## Open questions
 
 - Are the clips for your own streams or other people's? (Affects how much publishing makes sense.)
-- Does the Linux VM have a GPU? This decides local Whisper versus a cloud transcription API (step 3).
+- Whole-stream transcription: worth the cost once clip-based transcription has proven itself?
+- `whisper-1` is the only OpenAI model with timestamps and is deprecated (2027-02-26). Before then,
+  captions need another timestamp source (aligning GPT text to the audio, or another provider).

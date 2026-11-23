@@ -49,6 +49,8 @@ pub enum Command {
     Recover(RecoverArgs),
     /// Find highlight moments in a recording and cut them into clips/.
     Clips(ClipsArgs),
+    /// Transcribe clips with the OpenAI API (transcript, subtitles, sentence-aligned cuts).
+    Transcribe(TranscribeArgs),
     /// Upload a recording or clips you reviewed to YouTube (resumable).
     Publish(PublishArgs),
     /// Sign in to or out of YouTube.
@@ -208,6 +210,32 @@ pub struct ClipsArgs {
     /// How long after a moment chat reacts (stream delay + reading), e.g. `6s`.
     #[arg(long, value_name = "DURATION", default_value = "6s")]
     pub chat_lag: String,
+}
+
+#[derive(Debug, Args)]
+pub struct TranscribeArgs {
+    /// Clip directories (recordings/.../clips/03), or recording directories
+    /// (all their clips).
+    #[arg(required = true, num_args = 1..)]
+    pub paths: Vec<PathBuf>,
+
+    /// OpenAI model: `whisper-1` (timestamps: subtitles and sentence-aligned
+    /// cuts) or `gpt-transcribe`, `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`
+    /// (text only). Default: transcription.model (whisper-1).
+    #[arg(short, long, value_name = "MODEL")]
+    pub model: Option<String>,
+
+    /// Spoken language as an ISO-639-1 code, e.g. `en` (default: detect).
+    #[arg(long, value_name = "CODE")]
+    pub language: Option<String>,
+
+    /// Keep the cuts as they are (do not move them to sentence boundaries).
+    #[arg(long)]
+    pub no_snap: bool,
+
+    /// Transcribe again clips that already have a transcript.
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(Debug, Args)]

@@ -59,6 +59,9 @@ pub struct ClipInfo {
     pub chat_sample: Vec<String>,
     /// Segments copied into the clip.
     pub segments: Vec<(u32, u64)>,
+    /// `(start, end)` before the cuts were moved to sentence boundaries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<(f64, f64)>,
 }
 
 impl ClipInfo {
@@ -129,6 +132,7 @@ pub fn make_clips(dir: &Path, opts: &ClipOptions) -> Result<MakeReport> {
         std::fs::create_dir_all(&clip_dir).map_err(|e| Error::io(format!("creating {}", clip_dir.display()), e))?;
         let len = last.offset + last.size - first.offset;
         copy_range(&mut src, first.offset, len, &clip_dir.join(CLIP_FILE))?;
+        sync_file(&clip_dir.join(CLIP_FILE))?;
         let (chat_top, chat_sample) = chat_context(&chat, m, &opts.detect);
         let mf = &timeline.manifest;
         let info = ClipInfo {
@@ -154,6 +158,7 @@ pub fn make_clips(dir: &Path, opts: &ClipOptions) -> Result<MakeReport> {
             chat_top,
             chat_sample,
             segments: spans.iter().map(|s| s.key).collect(),
+            original: None,
         };
         write_json(&clip_dir.join(CLIP_INFO), &info)?;
         infos.push((name, info));
@@ -195,6 +200,27 @@ pub fn list_clips(dir: &Path) -> Result<Vec<(PathBuf, ClipInfo)>> {
     Ok(out)
 }
 
+/// Writes the segments `range` of the recording to `dest`, atomically.
+pub(crate) fn write_clip(timeline: &Timeline, range: std::ops::Range<usize>, dest: &Path) -> Result<()> {
+    let spans = timeline.spans.get(range).filter(|s| !s.is_empty()).ok_or_else(|| Error::Recording("empty clip".into()))?;
+    let (first, last) = (&spans[0], &spans[spans.len() - 1]);
+    let mut src =
+        std::fs::File::open(&timeline.output).map_err(|e| Error::io(format!("opening {}", timeline.output.display()), e))?;
+    let tmp = dest.with_extension("ts.tmp");
+    copy_range(&mut src, first.offset, last.offset + last.size - first.offset, &tmp)?;
+    sync_file(&tmp)?;
+    std::fs::rename(&tmp, dest).map_err(|e| Error::io(format!("replacing {}", dest.display()), e))
+}
+
+fn sync_file(p: &Path) -> Result<()> {
+    // Windows needs a writable handle to flush a file.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(p)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| Error::io(format!("syncing {}", p.display()), e))
+}
+
 fn copy_range(src: &mut std::fs::File, offset: u64, len: u64, dest: &Path) -> Result<()> {
     src.seek(SeekFrom::Start(offset)).map_err(|e| Error::io("reading the recording", e))?;
     let mut out = std::fs::File::create(dest).map_err(|e| Error::io(format!("creating {}", dest.display()), e))?;
@@ -203,10 +229,10 @@ fn copy_range(src: &mut std::fs::File, offset: u64, len: u64, dest: &Path) -> Re
     if copied != len {
         return Err(Error::Recording("the recording ended early while cutting a clip".into()));
     }
-    out.flush().and_then(|_| out.sync_all()).map_err(|e| Error::io(format!("writing {}", dest.display()), e))
+    out.flush().map_err(|e| Error::io(format!("writing {}", dest.display()), e))
 }
 
-fn write_json(path: &Path, v: &impl Serialize) -> Result<()> {
+pub(crate) fn write_json(path: &Path, v: &impl Serialize) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(v).map_err(|e| Error::Recording(e.to_string()))?;
     kickcapture_core::util::write_atomic(path, &bytes).map_err(Error::from)
 }

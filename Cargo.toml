@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/kickcapture-core", "crates/kickcapture-youtube", "crates/kickcapture-clips", "crates/kickcapture-cli"]
+members = ["crates/kickcapture-core", "crates/kickcapture-youtube", "crates/kickcapture-clips", "crates/kickcapture-transcribe", "crates/kickcapture-cli"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.1"
 edition = "2024"
 rust-version = "1.88"
 authors = ["KickCapture contributors"]
@@ -12,6 +12,7 @@ authors = ["KickCapture contributors"]
 kickcapture-core = { path = "crates/kickcapture-core" }
 kickcapture-youtube = { path = "crates/kickcapture-youtube" }
 kickcapture-clips = { path = "crates/kickcapture-clips" }
+kickcapture-transcribe = { path = "crates/kickcapture-transcribe" }
 tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "time", "signal", "net"] }
 tokio-util = { version = "0.7.20", features = ["rt"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "stream"] }

@@ -5,7 +5,7 @@ use std::{path::Path, process::ExitCode, time::Instant};
 
 use anyhow::{Context, Result};
 use kickcapture_clips::{
-    ClipInfo, ClipOptions, clips::list_clips, detect::DetectOptions, make_clips,
+    ClipInfo, ClipOptions, clips::list_clips, detect::DetectOptions, make_clips, transcript::TRANSCRIPT_FILE,
 };
 use kickcapture_core::{
     storage::{MANIFEST_FILE, Manifest},
@@ -65,21 +65,24 @@ pub async fn clips_cmd(args: ClipsArgs) -> Result<ExitCode> {
         return Ok(ExitCode::from(exit::OK));
     }
     print_table(&report.clips.iter().map(|(p, i)| (p.as_path(), i)).collect::<Vec<_>>());
-    eprintln!("\n Review the clips, then publish the ones you want, e.g.:");
+    eprintln!("\n Next: transcribe them (optional), review them, then publish the ones you want:");
+    eprintln!("   kickcapture transcribe {}", dir.display());
     eprintln!("   kickcapture publish {}", report.clips[0].0.display());
     Ok(ExitCode::from(exit::OK))
 }
 
 fn print_table(clips: &[(&Path, &ClipInfo)]) {
-    println!("\n {:<3} {:<9} {:>6} {:>5}  {:<44} FILE", "#", "AT", "LENGTH", "SCORE", "WHY");
+    println!("\n {:<3} {:<9} {:>6} {:>5}  {:<4} {:<44} FILE", "#", "AT", "LENGTH", "SCORE", "TEXT", "WHY");
     for (path, c) in clips {
         let why: String = c.reasons().chars().take(44).collect();
+        let text = if path.join(TRANSCRIPT_FILE).is_file() { "yes" } else { "-" };
         println!(
-            " {:<3} {:<9} {:>5.0}s {:>5.1}  {:<44} {}",
+            " {:<3} {:<9} {:>5.0}s {:>5.1}  {:<4} {:<44} {}",
             format!("{:02}", c.index),
             format_hms(secs_f64(c.start)),
             c.duration,
             c.score,
+            text,
             why,
             path.join(&c.file).display()
         );

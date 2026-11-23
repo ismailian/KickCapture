@@ -1,0 +1,353 @@
+//! Speech-to-text through the OpenAI transcription API
+//! (`POST /v1/audio/transcriptions`).
+//!
+//! The model is a parameter, so Whisper and the GPT transcription models are
+//! interchangeable. What comes back differs:
+//!
+//! | model                                    | text | phrase + word timestamps |
+//! |------------------------------------------|------|--------------------------|
+//! | `whisper-1`                              | yes  | yes (`verbose_json`)     |
+//! | `gpt-transcribe`, `gpt-4o(-mini)-transcribe` | yes  | no (`json` only)     |
+//!
+//! The API key never reaches a log line, an error or a `Debug` output.
+
+#![forbid(unsafe_code)]
+#![warn(missing_debug_implementations, rust_2018_idioms)]
+
+pub mod wav;
+
+use std::{fmt, time::Duration};
+
+use reqwest::{
+    StatusCode,
+    header::RETRY_AFTER,
+    multipart::{Form, Part},
+};
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+use url::Url;
+
+/// The API refuses larger uploads.
+pub const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
+pub const DEFAULT_API_BASE: &str = "https://api.openai.com/v1/";
+/// Whisper ignores prompts beyond 224 tokens; keep it short.
+const MAX_PROMPT_CHARS: usize = 400;
+const MAX_ATTEMPTS: u32 = 5;
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("no OpenAI API key: set OPENAI_API_KEY (or transcription.api_key in the config file)")]
+    NoApiKey,
+
+    #[error("OpenAI rejected the API key (HTTP {0}); check OPENAI_API_KEY")]
+    Unauthorized(u16),
+
+    #[error("OpenAI API error {status}: {message}")]
+    Api { status: u16, message: String },
+
+    #[error("network error talking to OpenAI: {0}")]
+    Network(String),
+
+    #[error("unexpected response from OpenAI: {0}")]
+    Protocol(String),
+
+    #[error("invalid transcription request: {0}")]
+    Invalid(String),
+
+    #[error("operation cancelled")]
+    Cancelled,
+}
+
+impl Error {
+    fn is_transient(&self) -> bool {
+        match self {
+            Self::Network(_) => true,
+            Self::Api { status, .. } => matches!(status, 408 | 409 | 429 | 500..=599),
+            _ => false,
+        }
+    }
+}
+
+/// Whether a model returns timestamps (only Whisper does).
+pub fn model_has_timestamps(model: &str) -> bool {
+    model.starts_with("whisper")
+}
+
+#[derive(Clone)]
+pub struct OpenAiClient {
+    http: reqwest::Client,
+    api_base: Url,
+    api_key: String,
+}
+
+impl fmt::Debug for OpenAiClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenAiClient").field("api_base", &self.api_base.as_str()).field("api_key", &"<redacted>").finish()
+    }
+}
+
+/// One transcription request.
+#[derive(Debug, Clone)]
+pub struct Request<'a> {
+    pub model: &'a str,
+    /// Audio in a supported container (KickCapture sends WAV).
+    pub audio: Vec<u8>,
+    pub file_name: &'a str,
+    pub content_type: &'a str,
+    /// ISO-639-1, or `None` to detect.
+    pub language: Option<&'a str>,
+    /// Context that helps with names and spelling (channel, stream title).
+    pub prompt: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Segment {
+    /// Seconds from the start of the uploaded audio.
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_speech_prob: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Word {
+    pub start: f64,
+    pub end: f64,
+    pub word: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Transcription {
+    pub model: String,
+    pub text: String,
+    pub language: Option<String>,
+    /// Empty for models without timestamps.
+    pub segments: Vec<Segment>,
+    pub words: Vec<Word>,
+}
+
+impl Transcription {
+    pub fn has_timestamps(&self) -> bool {
+        !self.segments.is_empty()
+    }
+}
+
+impl OpenAiClient {
+    /// `api_base` must be HTTPS (plain HTTP only for a local test server).
+    pub fn new(api_key: String, api_base: &str, connect_timeout: Duration) -> Result<Self> {
+        if api_key.trim().is_empty() {
+            return Err(Error::NoApiKey);
+        }
+        let mut api_base = Url::parse(api_base).map_err(|_| Error::Invalid("invalid API base URL".into()))?;
+        if !api_base.path().ends_with('/') {
+            api_base.set_path(&format!("{}/", api_base.path()));
+        }
+        let loopback = api_base.scheme() == "http" && matches!(api_base.host_str(), Some("127.0.0.1" | "localhost"));
+        if api_base.scheme() != "https" && !loopback {
+            return Err(Error::Invalid("the API base URL must be https".into()));
+        }
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("kickcapture/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(connect_timeout)
+            // The key must not follow a redirect to another host.
+            .redirect(reqwest::redirect::Policy::none())
+            .https_only(!loopback)
+            .build()
+            .map_err(|e| Error::Invalid(format!("HTTP client: {}", e.without_url())))?;
+        Ok(Self { http, api_base, api_key: api_key.trim().to_owned() })
+    }
+
+    /// Transcribes `req.audio`, retrying rate limits and server errors.
+    pub async fn transcribe(&self, req: &Request<'_>, cancel: &CancellationToken) -> Result<Transcription> {
+        if req.model.trim().is_empty() {
+            return Err(Error::Invalid("no model given".into()));
+        }
+        if req.audio.len() > MAX_UPLOAD_BYTES {
+            return Err(Error::Invalid(format!(
+                "audio is {} MB; the API accepts at most 25 MB",
+                req.audio.len() / (1024 * 1024)
+            )));
+        }
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let result = tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err(Error::Cancelled),
+                r = self.attempt(req) => r,
+            };
+            match result {
+                Ok(t) => return Ok(t),
+                Err((e, retry_after)) if e.is_transient() && attempt < MAX_ATTEMPTS => {
+                    let backoff = Duration::from_millis(1000 * (1 << (attempt - 1)))
+                        .mul_f64(0.8 + fastrand::f64() * 0.4)
+                        .max(retry_after.unwrap_or_default())
+                        .min(Duration::from_secs(60));
+                    tracing::warn!(error = %e, attempt, wait_ms = backoff.as_millis() as u64, "transcription failed; retrying");
+                    tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => return Err(Error::Cancelled),
+                        () = tokio::time::sleep(backoff) => {}
+                    }
+                }
+                Err((e, _)) => return Err(e),
+            }
+        }
+    }
+
+    async fn attempt(&self, req: &Request<'_>) -> std::result::Result<Transcription, (Error, Option<Duration>)> {
+        let timestamps = model_has_timestamps(req.model);
+        let file = Part::bytes(req.audio.clone())
+            .file_name(req.file_name.to_owned())
+            .mime_str(req.content_type)
+            .map_err(|_| (Error::Invalid("invalid content type".into()), None))?;
+        let mut form = Form::new().text("model", req.model.to_owned()).part("file", file).text("temperature", "0");
+        form = if timestamps {
+            form.text("response_format", "verbose_json")
+                .text("timestamp_granularities[]", "segment")
+                .text("timestamp_granularities[]", "word")
+        } else {
+            form.text("response_format", "json")
+        };
+        if let Some(l) = req.language {
+            form = form.text("language", l.to_owned());
+        }
+        if let Some(p) = req.prompt.filter(|p| !p.trim().is_empty()) {
+            form = form.text("prompt", p.chars().take(MAX_PROMPT_CHARS).collect::<String>());
+        }
+        let url = self.api_base.join("audio/transcriptions").expect("static path");
+        // Generous: the server transcribes before it answers.
+        let timeout = Duration::from_secs(120 + req.audio.len() as u64 / (64 * 1024));
+        let resp = self
+            .http
+            .post(url)
+            .bearer_auth(&self.api_key)
+            .multipart(form)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| (network(&e), None))?;
+        let status = resp.status();
+        let retry_after = resp
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(Duration::from_secs);
+        let body = resp.bytes().await.map_err(|e| (network(&e), None))?;
+        if !status.is_success() {
+            return Err((api_error(status, &body), retry_after));
+        }
+        parse(req.model, timestamps, &body).map_err(|e| (e, None))
+    }
+}
+
+fn network(e: &reqwest::Error) -> Error {
+    Error::Network(
+        if e.is_timeout() {
+            "timeout"
+        } else if e.is_connect() {
+            "connection failed"
+        } else {
+            "connection interrupted"
+        }
+        .into(),
+    )
+}
+
+fn api_error(status: StatusCode, body: &[u8]) -> Error {
+    #[derive(Deserialize)]
+    struct Body {
+        error: Inner,
+    }
+    #[derive(Deserialize)]
+    struct Inner {
+        message: Option<String>,
+    }
+    if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+        return Error::Unauthorized(status.as_u16());
+    }
+    let message = serde_json::from_slice::<Body>(body)
+        .ok()
+        .and_then(|b| b.error.message)
+        .unwrap_or_else(|| "request failed".into());
+    Error::Api { status: status.as_u16(), message: message.chars().filter(|c| !c.is_control()).take(300).collect() }
+}
+
+fn parse(model: &str, timestamps: bool, body: &[u8]) -> Result<Transcription> {
+    #[derive(Deserialize)]
+    struct Raw {
+        text: String,
+        language: Option<String>,
+        #[serde(default)]
+        segments: Vec<Segment>,
+        #[serde(default)]
+        words: Vec<Word>,
+    }
+    let raw: Raw = serde_json::from_slice(body).map_err(|_| Error::Protocol("unreadable transcription".into()))?;
+    let finite = |a: f64, b: f64| a.is_finite() && b.is_finite() && a >= 0.0 && b >= a;
+    let mut segments: Vec<Segment> = raw.segments.into_iter().filter(|s| finite(s.start, s.end)).collect();
+    let mut words: Vec<Word> = raw.words.into_iter().filter(|w| finite(w.start, w.end)).collect();
+    if !timestamps {
+        segments.clear();
+        words.clear();
+    }
+    for s in &mut segments {
+        s.text = s.text.trim().to_owned();
+    }
+    for w in &mut words {
+        w.word = w.word.trim().to_owned();
+    }
+    segments.retain(|s| !s.text.is_empty());
+    Ok(Transcription { model: model.to_owned(), text: raw.text.trim().to_owned(), language: raw.language, segments, words })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whisper_verbose_json_parses() {
+        let body = br#"{"task":"transcribe","language":"english","duration":4.2,"text":" No way. That's insane! ",
+            "segments":[{"id":0,"seek":0,"start":0.0,"end":1.2,"text":" No way.","tokens":[1],"temperature":0.0,
+                         "avg_logprob":-0.2,"compression_ratio":1.1,"no_speech_prob":0.01},
+                        {"id":1,"seek":0,"start":1.2,"end":3.9,"text":" That's insane!","tokens":[2],"temperature":0.0,
+                         "avg_logprob":-0.2,"compression_ratio":1.1,"no_speech_prob":0.02},
+                        {"id":2,"seek":0,"start":3.0,"end":"bad","text":"x"}],
+            "words":[{"word":"No","start":0.0,"end":0.4},{"word":"way","start":0.4,"end":1.1},{"word":"x","start":-1,"end":0}]}"#;
+        // A malformed segment fails the whole parse: the API never sends one.
+        assert!(parse("whisper-1", true, body).is_err());
+        let ok = String::from_utf8_lossy(body).replace(r#",
+                        {"id":2,"seek":0,"start":3.0,"end":"bad","text":"x"}"#, "");
+        let t = parse("whisper-1", true, ok.as_bytes()).unwrap();
+        assert_eq!(t.text, "No way. That's insane!");
+        assert_eq!(t.segments.len(), 2);
+        assert_eq!(t.segments[1].text, "That's insane!");
+        assert_eq!(t.words.len(), 2, "negative times are dropped");
+        assert!(t.has_timestamps());
+    }
+
+    #[test]
+    fn gpt_json_has_text_only() {
+        let t = parse("gpt-transcribe", false, br#"{"text":"No way.","usage":{"type":"tokens","input_tokens":5}}"#).unwrap();
+        assert_eq!(t.text, "No way.");
+        assert!(!t.has_timestamps());
+        assert!(model_has_timestamps("whisper-1") && !model_has_timestamps("gpt-4o-transcribe"));
+    }
+
+    #[test]
+    fn errors_are_classified_without_secrets() {
+        assert!(matches!(api_error(StatusCode::UNAUTHORIZED, b"{}"), Error::Unauthorized(401)));
+        let e = api_error(StatusCode::BAD_REQUEST, br#"{"error":{"message":"response_format 'verbose_json' is not compatible"}}"#);
+        assert!(e.to_string().contains("not compatible"));
+        assert!(!e.is_transient());
+        assert!(api_error(StatusCode::TOO_MANY_REQUESTS, b"").is_transient());
+        let c = OpenAiClient::new("sk-secret-123".into(), DEFAULT_API_BASE, Duration::from_secs(5)).unwrap();
+        assert!(!format!("{c:?}").contains("secret"));
+        assert!(OpenAiClient::new("k".into(), "http://api.example.com/v1/", Duration::from_secs(5)).is_err());
+        assert!(matches!(OpenAiClient::new("  ".into(), DEFAULT_API_BASE, Duration::from_secs(5)), Err(Error::NoApiKey)));
+    }
+}

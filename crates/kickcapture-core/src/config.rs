@@ -18,6 +18,7 @@ pub struct Settings {
     pub network: NetworkSettings,
     pub storage: StorageSettings,
     pub youtube: YoutubeSettings,
+    pub transcription: TranscriptionSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -257,6 +258,52 @@ Category: {category}".into(),
     }
 }
 
+/// Clip transcription with the OpenAI API (`kickcapture transcribe`).
+///
+/// The API key comes from `OPENAI_API_KEY` (preferred) or `api_key`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TranscriptionSettings {
+    /// `whisper-1` returns phrase and word timestamps (subtitles, cut
+    /// snapping); `gpt-transcribe` / `gpt-4o-transcribe` /
+    /// `gpt-4o-mini-transcribe` return text only.
+    pub model: String,
+    /// ISO-639-1 language code (`en`); unset = detect.
+    pub language: Option<String>,
+    /// Seconds of audio around a clip sent along, so cut-off sentences can
+    /// be completed (timestamp models only).
+    pub context_seconds: u64,
+    /// Move clip cuts out to sentence boundaries (timestamp models only).
+    pub snap_to_sentences: bool,
+    pub api_key: Option<String>,
+    /// OpenAI-compatible API base URL.
+    pub api_base: String,
+}
+
+impl Default for TranscriptionSettings {
+    fn default() -> Self {
+        Self {
+            model: "whisper-1".into(),
+            language: None,
+            context_seconds: 8,
+            snap_to_sentences: true,
+            api_key: None,
+            api_base: "https://api.openai.com/v1/".into(),
+        }
+    }
+}
+
+impl TranscriptionSettings {
+    /// `OPENAI_API_KEY` from the environment, else the config value.
+    pub fn api_key(&self) -> Option<String> {
+        std::env::var("OPENAI_API_KEY")
+            .ok()
+            .or_else(|| self.api_key.clone())
+            .map(|k| k.trim().to_owned())
+            .filter(|k| !k.is_empty())
+    }
+}
+
 /// Upload chunks must be multiples of 256 KiB.
 pub const UPLOAD_CHUNK_ALIGN: u64 = 256 * 1024;
 
@@ -332,6 +379,20 @@ impl Settings {
             Error::Config(m) => Error::Config(m),
             _ => Error::Config(format!("invalid youtube.chunk_size `{}`", self.youtube.chunk_size)),
         })?;
+        let t = &self.transcription;
+        if t.model.trim().is_empty() {
+            return Err(Error::Config("transcription.model must not be empty".into()));
+        }
+        if t.context_seconds > 30 {
+            return Err(Error::Config("transcription.context_seconds must be <= 30".into()));
+        }
+        if t.language.as_deref().is_some_and(|l| l.len() != 2 || !l.bytes().all(|b| b.is_ascii_lowercase())) {
+            return Err(Error::Config("transcription.language must be an ISO-639-1 code such as `en`".into()));
+        }
+        match url::Url::parse(&t.api_base) {
+            Ok(u) if u.scheme() == "https" || matches!(u.host_str(), Some("127.0.0.1" | "localhost")) => {}
+            _ => return Err(Error::Config("transcription.api_base must be an https URL".into())),
+        }
         if self.youtube.category_id.is_empty() || !self.youtube.category_id.bytes().all(|b| b.is_ascii_digit()) {
             return Err(Error::Config("youtube.category_id must be a numeric YouTube category id".into()));
         }
