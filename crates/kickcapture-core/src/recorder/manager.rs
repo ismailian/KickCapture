@@ -8,7 +8,7 @@ use std::{
 
 use chrono::{Local, Utc};
 use tokio::{
-    sync::{Notify, Semaphore, mpsc, watch},
+    sync::{Notify, Semaphore, broadcast, mpsc, watch},
     task::{JoinError, JoinSet},
 };
 use tokio_util::sync::CancellationToken;
@@ -76,6 +76,31 @@ pub struct RecorderView {
     pub note: Option<String>,
 }
 
+/// A recorded media segment, as it goes into the recording: for live
+/// previews. Sent in segment order while live assembly runs.
+#[derive(Debug, Clone)]
+pub struct MediaSegment {
+    pub key: (u32, u64),
+    pub duration: f64,
+    pub media_type: MediaType,
+    /// The segment's bytes (read back from the file just written; no extra
+    /// network traffic).
+    pub data: bytes::Bytes,
+}
+
+/// Where live previews subscribe to a recorder's segments.
+#[derive(Debug, Clone)]
+pub struct SegmentTap(broadcast::Sender<Arc<MediaSegment>>);
+
+impl SegmentTap {
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<MediaSegment>> {
+        self.0.subscribe()
+    }
+}
+
+/// Segments buffered per preview subscriber before the oldest are dropped.
+const SEGMENT_TAP_CAPACITY: usize = 8;
+
 #[derive(Debug, Clone)]
 pub struct RecordingReport {
     pub dir: PathBuf,
@@ -98,6 +123,7 @@ pub struct Recorder {
     resolver: Arc<dyn StreamResolver>,
     metrics: Arc<Metrics>,
     view: watch::Sender<RecorderView>,
+    segments: broadcast::Sender<std::sync::Arc<MediaSegment>>,
 }
 
 impl std::fmt::Debug for Recorder {
@@ -118,11 +144,37 @@ impl Recorder {
     pub fn new(settings: Settings, http: HttpClient, resolver: Arc<dyn StreamResolver>, metrics: Arc<Metrics>) -> Self {
         let channel = resolver.channel().to_owned();
         let (view, _) = watch::channel(RecorderView { channel, ..Default::default() });
-        Self { settings: Arc::new(settings), http, resolver, metrics, view }
+        let (segments, _) = broadcast::channel(SEGMENT_TAP_CAPACITY);
+        Self { settings: Arc::new(settings), http, resolver, metrics, view, segments }
     }
 
     pub fn subscribe(&self) -> watch::Receiver<RecorderView> {
         self.view.subscribe()
+    }
+
+    /// Recorded segments as they are committed, for live previews. Costs
+    /// nothing while nobody subscribes; a slow subscriber loses the oldest.
+    pub fn subscribe_segments(&self) -> broadcast::Receiver<Arc<MediaSegment>> {
+        self.segments.subscribe()
+    }
+
+    /// A handle to subscribe to the segments later (holding it costs
+    /// nothing; segments are only read once someone subscribes).
+    pub fn segment_tap(&self) -> SegmentTap {
+        SegmentTap(self.segments.clone())
+    }
+
+    /// Sends the segment in `path` to preview subscribers, if any.
+    async fn tap(&self, key: (u32, u64), duration: f64, media_type: MediaType, path: &std::path::Path) {
+        if self.segments.receiver_count() == 0 {
+            return;
+        }
+        match tokio::fs::read(path).await {
+            Ok(data) => {
+                let _ = self.segments.send(Arc::new(MediaSegment { key, duration, media_type, data: data.into() }));
+            }
+            Err(e) => tracing::debug!(error = %e, "preview tap: segment unreadable"),
+        }
     }
 
     pub fn metrics(&self) -> &Arc<Metrics> {
@@ -342,6 +394,7 @@ impl Recorder {
                 Ok(Ok(writer)) => Some(LiveState {
                     writer: Arc::new(std::sync::Mutex::new(writer)),
                     queue: manifest.unappended().map(|s| ((s.epoch, s.sequence), s.filename.clone())).collect(),
+                    durations: std::collections::HashMap::new(),
                 }),
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "live assembly disabled; the recording will be assembled at the end");
@@ -442,6 +495,8 @@ type TaskOutput = (Task, Result<DownloadedFile>);
 struct LiveState {
     writer: Arc<std::sync::Mutex<LiveWriter>>,
     queue: std::collections::BTreeMap<SegmentKey, String>,
+    /// Durations of queued segments (for the preview tap).
+    durations: std::collections::HashMap<SegmentKey, f64>,
 }
 
 struct Capture<'a> {
@@ -649,9 +704,10 @@ impl Capture<'_> {
             return Ok(());
         }
         let writer = Arc::clone(&live.writer);
+        let durations: Vec<f64> = batch.iter().map(|(k, _)| live.durations.remove(k).unwrap_or(0.0)).collect();
         let preserve = self.rec.settings.storage.preserve_segments;
         let fsync = self.rec.settings.storage.fsync_segments;
-        for ((epoch, sequence), name) in batch {
+        for (((epoch, sequence), name), duration) in batch.into_iter().zip(durations) {
             let path = self.fin.layout.segment_path(&name);
             let w = Arc::clone(&writer);
             let p = path.clone();
@@ -659,6 +715,8 @@ impl Capture<'_> {
                 .await
                 .map_err(|e| Error::Assembly(e.to_string()))??;
             self.fin.journal_entry(JournalEntry::Appended { epoch, sequence, end }, fsync).await?;
+            // In order, before the file may be deleted.
+            self.rec.tap((epoch, sequence), duration, self.media_type, &path).await;
             if !preserve {
                 let _ = tokio::fs::remove_file(&path).await;
             }
@@ -684,8 +742,13 @@ impl Capture<'_> {
         let filename = record.filename.clone();
         self.fin.journal_entry(JournalEntry::Segment(record), self.rec.settings.storage.fsync_segments).await?;
         self.tracker.mark_verified(key);
-        if let Some(live) = self.live.as_mut() {
-            live.queue.insert(key, filename);
+        match self.live.as_mut() {
+            Some(live) => {
+                live.queue.insert(key, filename);
+                live.durations.insert(key, job.duration);
+            }
+            // No live assembly: previews get segments as they arrive.
+            None => self.rec.tap(key, job.duration, self.media_type, &file.path).await,
         }
         let m = &self.rec.metrics;
         Metrics::add(&m.recorded_bytes, file.size);

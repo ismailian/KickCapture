@@ -10,10 +10,13 @@ use std::{
 use anyhow::{Context, Result, bail};
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressStyle};
 use kickcapture_core::config::Settings;
-use kickcapture_clips::{CLIP_FILE, CLIP_INFO, ClipInfo, review::Review};
+use kickcapture_clips::CLIP_INFO;
+use kickcapture_pipeline::{
+    publish::{apply_plan, clip_plan},
+    render::select_clips,
+};
 use kickcapture_youtube::{
     Endpoints, Error as YtError, OAuthClient, PublishItem, PublishOptions, PublishedVideo, Publisher, TokenStore,
-    metadata::TemplateValues,
     oauth::{Credentials, LoginOptions},
     publish::Progress,
 };
@@ -153,7 +156,7 @@ pub async fn publish_cmd(settings: Settings, config_path: Option<PathBuf>, args:
             );
         }
         if !is_clip && args.approved {
-            targets.extend(crate::render::select_clips(std::slice::from_ref(path), true)?.into_iter().map(|c| (c, true)));
+            targets.extend(select_clips(std::slice::from_ref(path), true)?.into_iter().map(|c| (c, true)));
         } else {
             targets.push((path.clone(), is_clip));
         }
@@ -186,24 +189,12 @@ pub async fn publish_cmd(settings: Settings, config_path: Option<PathBuf>, args:
         opts.force = args.force;
         opts.publish_at = publish_at;
         let item = if is_clip {
-            let c = clip_item(path, &args.file)?;
+            let c = clip_plan(path, &args.file)?;
+            if c.stale_render {
+                eprintln!(" {}: the render is older than the clip (it was re-cut); uploading clip.ts", path.display());
+            }
             // Your texts from the review page win over the templates.
-            if args.title.is_none()
-                && let Some(t) = &c.review.title
-            {
-                opts.title_template.clone_from(t);
-            }
-            if args.description.is_none()
-                && let Some(d) = &c.review.description
-            {
-                opts.description_template.clone_from(d);
-            }
-            if c.vertical && settings.youtube.shorts_hashtag && !opts.description_template.to_lowercase().contains("#shorts") {
-                opts.description_template.push_str("\n\n#Shorts");
-            }
-            if args.tags.is_none() {
-                opts.tags.extend(c.tags);
-            }
+            apply_plan(&c, &mut opts, &settings.youtube, (args.title.is_some(), args.description.is_some()), args.tags.is_some());
             if c.vertical {
                 eprintln!(" {}: {} (9:16, uploads as a Short)", path.display(), c.item.files[0]);
             }
@@ -241,64 +232,6 @@ pub async fn publish_cmd(settings: Settings, config_path: Option<PathBuf>, args:
         }
     }
     Ok(ExitCode::from(if failed == 0 { exit::OK } else { exit::ERROR }))
-}
-
-/// A clip ready to publish.
-struct ClipPlan {
-    item: PublishItem,
-    /// The file is the 9:16 render (a Short).
-    vertical: bool,
-    review: Review,
-    /// The model's tags.
-    tags: Vec<String>,
-}
-
-/// A clip directory (`clips/NN`) as something to publish: the file chosen by
-/// `which` (`auto`, `short`, `wide`, `raw`), its texts and tags.
-fn clip_item(dir: &Path, which: &str) -> Result<ClipPlan> {
-    use crate::render::{SHORT_FILE, WIDE_FILE, up_to_date};
-    let info = ClipInfo::load(dir)?;
-    let review = Review::load(dir)?;
-    let fresh = |f: &str| dir.join(f).is_file() && up_to_date(dir, &dir.join(f));
-    let file = match which {
-        "short" | "wide" => {
-            let f = if which == "short" { SHORT_FILE } else { WIDE_FILE };
-            if !fresh(f) {
-                bail!("{} has no up-to-date {f}; run `kickcapture render {} --format {which}`", dir.display(), dir.display());
-            }
-            f
-        }
-        "raw" => CLIP_FILE,
-        _ => match [SHORT_FILE, WIDE_FILE].into_iter().find(|f| fresh(f)) {
-            Some(f) => f,
-            None => {
-                if [SHORT_FILE, WIDE_FILE].iter().any(|f| dir.join(f).is_file()) {
-                    eprintln!(" {}: the render is older than the clip (it was re-cut); uploading clip.ts", dir.display());
-                }
-                CLIP_FILE
-            }
-        },
-    };
-    let started = info.recording_started_at;
-    let stream_title = info.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| "Livestream".into());
-    let headline = review
-        .title
-        .clone()
-        .or_else(|| info.ai.as_ref().map(|a| a.title.clone()).filter(|t| !t.trim().is_empty()))
-        .unwrap_or_else(|| format!("{stream_title} (clip {:02})", info.index));
-    let values = TemplateValues {
-        channel: info.channel.clone(),
-        title: stream_title,
-        category: info.category.clone().unwrap_or_else(|| "Unknown".into()),
-        date: started.map(|t| t.format("%Y-%m-%d").to_string()).unwrap_or_default(),
-        time: info.wall_start.or(started).map(|t| t.format("%H:%M").to_string()).unwrap_or_default(),
-        clip: format!("{:02}", info.index),
-        headline,
-        summary: info.ai.as_ref().map(|a| a.summary.clone()).unwrap_or_default(),
-    };
-    let tags = info.ai.as_ref().map(|a| a.tags.clone()).unwrap_or_default();
-    let item = PublishItem::single(dir, file, values, info.wall_start.or(started))?;
-    Ok(ClipPlan { item, vertical: file == SHORT_FILE, review, tags })
 }
 
 async fn upload_with_progress(
@@ -353,94 +286,4 @@ pub fn open_browser(url: &str) -> bool {
         c
     };
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use kickcapture_clips::{ai::AiMoment, review::Decision};
-
-    use super::*;
-
-    fn clip(dir: &Path, ai: Option<AiMoment>) {
-        let info = ClipInfo {
-            version: 1,
-            index: 3,
-            file: CLIP_FILE.into(),
-            channel: "xqc".into(),
-            title: Some("chill stream".into()),
-            category: Some("Just Chatting".into()),
-            recording_id: "rec".into(),
-            recording_started_at: Some("2026-11-20T18:00:00Z".parse().unwrap()),
-            start: 10.0,
-            end: 40.0,
-            duration: 30.0,
-            peak: 30.0,
-            wall_start: None,
-            score: 3.5,
-            audio_score: 2.0,
-            chat_score: 2.0,
-            loudness_above_baseline_db: 12.0,
-            chat_ratio: 3.0,
-            chat_messages: 40,
-            chat_top: vec![],
-            chat_sample: vec![],
-            segments: vec![(0, 5)],
-            original: None,
-            ai,
-        };
-        std::fs::write(dir.join(CLIP_INFO), serde_json::to_vec(&info).unwrap()).unwrap();
-        std::fs::write(dir.join(CLIP_FILE), b"ts").unwrap();
-    }
-
-    fn moment() -> AiMoment {
-        AiMoment {
-            start: 10.0,
-            end: 40.0,
-            peak: 30.0,
-            category: "funny".into(),
-            score: 8,
-            title: "He did NOT expect that".into(),
-            hook: "Wait for it".into(),
-            summary: "The streamer gets surprised.".into(),
-            reason: String::new(),
-            quote: String::new(),
-            sensitive: false,
-            tags: vec!["funny".into(), "xqc".into()],
-            model: "gpt-6.2-sol".into(),
-        }
-    }
-
-    #[test]
-    fn clips_publish_their_best_file_and_texts() {
-        let tmp = tempfile::tempdir().unwrap();
-        let d = tmp.path();
-        clip(d, None);
-        // Nothing rendered: clip.ts with the fallback headline.
-        let p = clip_item(d, "auto").unwrap();
-        assert_eq!(p.item.files, ["clip.ts"]);
-        assert!(!p.vertical);
-        assert_eq!(p.item.values.render("{headline} | {channel}"), "chill stream (clip 03) | xqc");
-        assert!(clip_item(d, "short").is_err(), "--file short needs a render");
-
-        // Rendered after the cut, with the model's notes: the Short, its title and tags.
-        clip(d, Some(moment()));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(d.join("short.mp4"), b"mp4").unwrap();
-        let p = clip_item(d, "auto").unwrap();
-        assert_eq!(p.item.files, ["short.mp4"]);
-        assert!(p.vertical);
-        assert_eq!(p.item.values.render("{headline} | {channel}"), "He did NOT expect that | xqc");
-        assert_eq!(p.item.values.render("{summary}"), "The streamer gets surprised.");
-        assert_eq!(p.tags, ["funny", "xqc"]);
-        assert_eq!(clip_item(d, "raw").unwrap().item.files, ["clip.ts"]);
-
-        // Your title from the review page wins.
-        Review { decision: Decision::Keep, title: Some("My title".into()), ..Review::default() }.save(d).unwrap();
-        assert_eq!(clip_item(d, "auto").unwrap().item.values.headline, "My title");
-
-        // Re-cut after rendering: the stale render is not uploaded.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(d.join(CLIP_FILE), b"re-cut").unwrap();
-        assert_eq!(clip_item(d, "auto").unwrap().item.files, ["clip.ts"]);
-    }
 }

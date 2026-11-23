@@ -6,6 +6,7 @@ mod args;
 mod clips;
 mod commands;
 mod logging;
+mod progress;
 mod render;
 mod review;
 mod transcribe;

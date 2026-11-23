@@ -1,23 +1,22 @@
 //! `kickcapture watch`: wait for channels to go live and record every
-//! broadcast. Each channel runs its own independent loop (offline check ->
-//! record -> back to waiting); one channel's failure never stops the others.
+//! broadcast. Each channel runs its own independent loop (the pipeline's
+//! [`WatchLoop`]); one channel's failure never stops the others.
 
 use std::{
     process::ExitCode,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use anyhow::{Result, bail};
 use kickcapture_core::{
-    Error,
     config::Settings,
     http::HttpClient,
-    monitor::Metrics,
-    recorder::{Continuation, EndReason, RecordOptions, Recorder, RecordingReport, RecordingStatus},
+    recorder::{RecordingReport, RecordingStatus},
     resolver::{StreamResolver, resolver_for_input},
     util::{format_bytes, format_hms, parse_duration, secs_f64},
 };
+use kickcapture_pipeline::watch::{MIN_INTERVAL, WatchLoop, WatchObserver, WatchPhase};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
@@ -27,7 +26,24 @@ use crate::{
     ui::{self, ChannelPhase, ChannelState},
 };
 
-const MIN_INTERVAL: Duration = Duration::from_secs(10);
+/// Shows a watch loop's phases in the terminal display.
+struct TerminalObserver(Arc<Mutex<ChannelState>>);
+
+impl WatchObserver for TerminalObserver {
+    fn phase(&self, phase: WatchPhase) {
+        let p = match phase {
+            WatchPhase::Checking => ChannelPhase::Checking,
+            WatchPhase::Waiting { next_check, note } => ChannelPhase::Waiting { next_check, note },
+            WatchPhase::Recording(live) => ChannelPhase::Recording { view: live.view, metrics: live.metrics },
+            WatchPhase::Stopped(why) => ChannelPhase::Stopped(why),
+        };
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).phase = p;
+    }
+
+    fn recorded(&self, _report: &RecordingReport) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).recordings += 1;
+    }
+}
 
 pub async fn watch(settings: Settings, args: WatchArgs, show_banner: bool) -> Result<ExitCode> {
     let mut settings = settings;
@@ -60,18 +76,18 @@ pub async fn watch(settings: Settings, args: WatchArgs, show_banner: bool) -> Re
 
     let mut tasks = JoinSet::new();
     for (i, (resolver, (_, state))) in resolvers.into_iter().zip(&states).enumerate() {
-        let ctx = ChannelLoop {
+        let w = WatchLoop {
             settings: Arc::clone(&settings),
             http: http.clone(),
             resolver,
             opts: opts.clone(),
             interval,
-            state: Arc::clone(state),
             cancel: cancel.clone(),
             // Spread the first checks so channels are not polled in a burst.
             initial_delay: Duration::from_millis(750 * i as u64),
+            observer: Arc::new(TerminalObserver(Arc::clone(state))),
         };
-        tasks.spawn(ctx.run());
+        tasks.spawn(w.run());
     }
     let mut reports: Vec<RecordingReport> = Vec::new();
     while let Some(res) = tasks.join_next().await {
@@ -99,138 +115,4 @@ pub async fn watch(settings: Settings, args: WatchArgs, show_banner: bool) -> Re
     }
     let all_complete = reports.iter().all(|r| r.status == RecordingStatus::Completed);
     Ok(ExitCode::from(if all_complete { exit::OK } else { exit::INCOMPLETE }))
-}
-
-struct ChannelLoop {
-    settings: Arc<Settings>,
-    http: HttpClient,
-    resolver: Arc<dyn StreamResolver>,
-    opts: RecordOptions,
-    interval: Duration,
-    state: Arc<Mutex<ChannelState>>,
-    cancel: CancellationToken,
-    initial_delay: Duration,
-}
-
-/// What a channel loop does after one check / recording.
-enum Next {
-    /// Wait for the interval, then check again.
-    Wait(String),
-    /// Start the next file immediately, right after this segment.
-    Chain(Continuation),
-    /// Stop watching this channel.
-    Stop(String),
-    Cancelled,
-}
-
-impl ChannelLoop {
-    fn set(&self, phase: ChannelPhase) {
-        self.state.lock().unwrap_or_else(|p| p.into_inner()).phase = phase;
-    }
-
-    async fn sleep(&self, d: Duration) -> bool {
-        tokio::select! {
-            () = self.cancel.cancelled() => false,
-            () = tokio::time::sleep(d) => true,
-        }
-    }
-
-    async fn run(self) -> Vec<RecordingReport> {
-        let name = self.resolver.channel().to_owned();
-        let mut reports = Vec::new();
-        if !self.sleep(self.initial_delay).await {
-            return reports;
-        }
-        let mut chain: Option<Continuation> = None;
-        loop {
-            let next = match chain.take() {
-                // A file just ended on a size/duration limit while the
-                // broadcast continues: start the next one right away.
-                Some(c) => self.record(Some(c), &mut reports).await,
-                None => {
-                    self.set(ChannelPhase::Checking);
-                    match self.resolver.resolve(&self.cancel).await {
-                        Ok(_) => {
-                            tracing::info!(channel = %name, "channel is live; recording");
-                            self.record(None, &mut reports).await
-                        }
-                        Err(Error::Cancelled) => Next::Cancelled,
-                        Err(Error::ChannelNotFound(_)) => {
-                            tracing::error!(channel = %name, "channel does not exist; no longer watching it");
-                            Next::Stop("channel does not exist".into())
-                        }
-                        Err(Error::ChannelOffline(_)) => Next::Wait("offline".into()),
-                        Err(e) => {
-                            tracing::warn!(channel = %name, error = %e, "status check failed");
-                            Next::Wait("status check failed".into())
-                        }
-                    }
-                }
-            };
-            match next {
-                Next::Chain(c) if !self.cancel.is_cancelled() => {
-                    tracing::info!(channel = %name, "starting the next file");
-                    chain = Some(c);
-                }
-                Next::Chain(_) | Next::Cancelled => break,
-                Next::Stop(why) => {
-                    self.set(ChannelPhase::Stopped(why));
-                    return reports;
-                }
-                Next::Wait(note) => {
-                    if self.cancel.is_cancelled() {
-                        break;
-                    }
-                    self.set(ChannelPhase::Waiting { next_check: Instant::now() + self.interval, note });
-                    if !self.sleep(self.interval).await {
-                        break;
-                    }
-                }
-            }
-        }
-        self.set(ChannelPhase::Stopped("stopped by user".into()));
-        reports
-    }
-
-    /// Records one file and decides what comes next.
-    async fn record(&self, continue_after: Option<Continuation>, reports: &mut Vec<RecordingReport>) -> Next {
-        let name = self.resolver.channel();
-        let metrics = Arc::new(Metrics::new());
-        let recorder =
-            Recorder::new((*self.settings).clone(), self.http.clone(), Arc::clone(&self.resolver), Arc::clone(&metrics));
-        self.set(ChannelPhase::Recording { view: recorder.subscribe(), metrics });
-        let opts = RecordOptions { continue_after, ..self.opts.clone() };
-        match recorder.record(opts, self.cancel.clone()).await {
-            Ok(report) => {
-                tracing::info!(
-                    channel = %name,
-                    status = %report.status,
-                    reason = %report.end_reason,
-                    dir = %report.dir.display(),
-                    "recording finished"
-                );
-                self.state.lock().unwrap_or_else(|p| p.into_inner()).recordings += 1;
-                let next = match report.end_reason {
-                    EndReason::LowDiskSpace => Next::Stop("low disk space".into()),
-                    EndReason::DurationLimit | EndReason::SizeLimit => match report.continuation.clone() {
-                        Some(c) => Next::Chain(c),
-                        None => Next::Wait("previous file ended".into()),
-                    },
-                    _ => Next::Wait("stream ended".into()),
-                };
-                reports.push(report);
-                next
-            }
-            Err(Error::Cancelled) => Next::Cancelled,
-            Err(Error::DiskSpace(why)) => {
-                tracing::error!(channel = %name, "not enough disk space: {why}");
-                Next::Stop("low disk space".into())
-            }
-            Err(Error::ChannelOffline(_)) => Next::Wait("offline".into()),
-            Err(e) => {
-                tracing::warn!(channel = %name, error = %e, "could not record; will retry");
-                Next::Wait("recording failed, retrying".into())
-            }
-        }
-    }
 }

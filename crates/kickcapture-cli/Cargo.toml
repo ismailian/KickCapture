@@ -17,6 +17,7 @@ kickcapture-clips.workspace = true
 kickcapture-openai.workspace = true
 kickcapture-render.workspace = true
 kickcapture-review.workspace = true
+kickcapture-pipeline.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 clap.workspace = true

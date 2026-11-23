@@ -1,0 +1,29 @@
+[package]
+name = "kickcapture-pipeline"
+description = "KickCapture workflows shared by the CLI and the desktop app: watching, recovery, transcription, AI moments, rendering, publishing plans"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+kickcapture-core.workspace = true
+kickcapture-clips.workspace = true
+kickcapture-openai.workspace = true
+kickcapture-render.workspace = true
+kickcapture-youtube.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

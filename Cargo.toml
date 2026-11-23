@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kickcapture-core", "crates/kickcapture-youtube", "crates/kickcapture-clips", "crates/kickcapture-openai", "crates/kickcapture-render", "crates/kickcapture-review", "crates/kickcapture-cli"]
+members = ["crates/kickcapture-core", "crates/kickcapture-youtube", "crates/kickcapture-clips", "crates/kickcapture-openai", "crates/kickcapture-render", "crates/kickcapture-review", "crates/kickcapture-pipeline", "crates/kickcapture-cli"]
 
 [workspace.package]
 version = "0.8.0"
@@ -15,6 +15,7 @@ kickcapture-clips = { path = "crates/kickcapture-clips" }
 kickcapture-openai = { path = "crates/kickcapture-openai" }
 kickcapture-render = { path = "crates/kickcapture-render" }
 kickcapture-review = { path = "crates/kickcapture-review" }
+kickcapture-pipeline = { path = "crates/kickcapture-pipeline" }
 tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "time", "signal", "net"] }
 tokio-util = { version = "0.7.20", features = ["rt"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "json", "stream"] }

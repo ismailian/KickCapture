@@ -422,3 +422,38 @@ async fn back_to_back_files_continue_without_overlap_or_gap() {
         assert_eq!(live.segment_hits(seq), 1, "segment {seq}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn preview_tap_gets_every_segment_in_order_without_extra_requests() {
+    let live = Arc::new(Live::new(150, 5, 10));
+    let addr = serve(Arc::clone(&live)).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut settings = test_settings(tmp.path());
+    settings.storage.preserve_segments = false;
+    let url = format!("http://{addr}/master.m3u8");
+    let rec = recorder(&settings, &url);
+    let mut tap = rec.subscribe_segments();
+    let collect = tokio::spawn(async move {
+        let mut got = Vec::new();
+        while let Ok(s) = tap.recv().await {
+            got.push(s);
+        }
+        got
+    });
+
+    let report = tokio::time::timeout(TEST_TIMEOUT, rec.record(options(tmp.path(), "best"), CancellationToken::new()))
+        .await
+        .unwrap()
+        .unwrap();
+    drop(rec);
+    let got = collect.await.unwrap();
+
+    assert_eq!(report.segments, 10);
+    let keys: Vec<u64> = got.iter().map(|s| s.key.1).collect();
+    assert_eq!(keys, (1000..1010).collect::<Vec<_>>(), "in order, none missing");
+    let joined: Vec<u8> = got.iter().flat_map(|s| s.data.iter().copied()).collect();
+    assert_eq!(joined, output(&report), "the same bytes as the recording");
+    for seq in 1000..1010 {
+        assert_eq!(live.segment_hits(seq), 1, "no extra download for the preview");
+    }
+}

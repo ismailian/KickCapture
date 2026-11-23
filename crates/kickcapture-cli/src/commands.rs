@@ -9,9 +9,9 @@ use kickcapture_core::{
     http::HttpClient,
     inspect::{InspectReport, inspect},
     monitor::Metrics,
-    recorder::{EndReason, RecordOptions, Recorder, RecordingReport, RecordingStatus},
-    recovery::{RecoveredSession, load_session, verify},
-    resolver::{StreamResolver, resolver_for_input},
+    recorder::{RecordOptions, Recorder, RecordingReport, RecordingStatus},
+    recovery::verify,
+    resolver::resolver_for_input,
     util::{format_bytes, format_hms, parse_duration, parse_size, secs_f64},
 };
 use tokio_util::sync::CancellationToken;
@@ -337,72 +337,25 @@ pub async fn recover(settings: Settings, args: RecoverArgs, show_banner: bool) -
     if show_banner {
         ui::banner();
     }
-    let dir = args.dir.clone();
-    let verify = settings.storage.verify_checksums;
-    let session: RecoveredSession = tokio::task::spawn_blocking(move || load_session(&dir, verify))
-        .await
-        .context("recovery task")??;
-    let r = &session.report;
-    eprintln!(" Recovery of {}", session.layout.root().display());
-    eprintln!("   valid segments:       {}", r.segments_valid);
-    eprintln!("   adopted segments:     {}", r.segments_adopted);
-    eprintln!("   invalid segments:     {}", r.segments_invalid.len());
-    for (e, s, why) in r.segments_invalid.iter().take(10) {
-        eprintln!("     {e}/{s}: {why}");
-    }
-    eprintln!("   temp files removed:   {}", r.temp_files_removed);
-    if r.journal_lines_skipped > 0 {
-        eprintln!("   damaged journal lines skipped: {}", r.journal_lines_skipped);
-    }
-
-    let was_complete = session.manifest.status == RecordingStatus::Completed;
-    let offline_reason = if was_complete {
-        EndReason::StreamEnded
-    } else if args.no_resume {
-        EndReason::Fatal("recording was interrupted; finalized without resuming".into())
-    } else {
-        EndReason::Fatal("recording was interrupted and the stream is no longer available".into())
+    let opts = kickcapture_pipeline::recovery::RecoverOptions {
+        no_resume: args.no_resume,
+        url: args.url.clone(),
+        quality: args.quality.clone(),
     };
-
-    let resume_input = args.url.clone().or_else(|| {
-        session.manifest.source.as_ref().and_then(|s| s.input.clone())
-    });
-    let can_resume = !args.no_resume && !was_complete && settings.storage.resume_interrupted_recordings;
-    if can_resume && resume_input.is_none() {
-        eprintln!(" This recording was made from a direct playlist URL, which is never stored; pass --url to resume it.");
+    let cancel = CancellationToken::new();
+    install_ctrl_c(cancel.clone());
+    // The live display runs while a resumed recording is in progress.
+    let display: std::sync::Mutex<Option<ui::LiveDisplay>> = std::sync::Mutex::new(None);
+    let on_live = |live: kickcapture_pipeline::watch::LiveRecording| {
+        *display.lock().unwrap_or_else(|e| e.into_inner()) = Some(ui::LiveDisplay::start(live.view, live.metrics));
+    };
+    let reporter = crate::progress::CliReporter::new();
+    let result = kickcapture_pipeline::recovery::recover(&settings, &args.dir, &opts, &reporter, &on_live, &cancel).await;
+    let shown = display.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(d) = shown {
+        d.finish().await;
     }
-    if let (true, Some(input)) = (can_resume, resume_input) {
-        let http = HttpClient::new(&settings.network)?;
-        let resolver: Arc<dyn StreamResolver> = resolver_for_input(&input, http.clone())?;
-        if resolver.channel() != session.manifest.channel && args.url.is_none() {
-            bail!("recording channel mismatch");
-        }
-        let quality = args
-            .quality
-            .clone()
-            .or_else(|| session.manifest.quality.as_ref().map(|q| q.name.clone()))
-            .unwrap_or_else(|| settings.recording.default_quality.clone());
-        let output_dir = session.layout.root().to_path_buf();
-        let recorder = Recorder::new(settings.clone(), http, resolver, Arc::new(Metrics::new()));
-        let cancel = CancellationToken::new();
-        install_ctrl_c(cancel.clone());
-        let opts =
-            RecordOptions { quality, output_dir, max_duration: None, max_size: None, assemble: true, continue_after: None };
-        let display = ui::LiveDisplay::start(recorder.subscribe(), Arc::clone(recorder.metrics()));
-        let result = recorder.resume(session.clone(), opts, cancel).await;
-        display.finish().await;
-        match result {
-            Ok(report) => {
-                ui::print_report(&report);
-                return Ok(exit_for(&report));
-            }
-            Err(e) if is_offline(&e) => eprintln!(" Stream is no longer live; finalizing captured footage."),
-            Err(Error::Cancelled) => {}
-            Err(e) => eprintln!(" Could not resume ({e}); finalizing captured footage."),
-        }
-    }
-
-    let report = Recorder::finalize_offline(&settings, session, offline_reason).await?;
+    let report = result?;
     ui::print_report(&report);
     Ok(exit_for(&report))
 }

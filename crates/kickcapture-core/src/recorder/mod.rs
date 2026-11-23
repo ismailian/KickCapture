@@ -17,7 +17,7 @@ mod poller;
 use std::fmt;
 
 pub use lifecycle::RecordingStatus;
-pub use manager::{Continuation, RecordOptions, Recorder, RecorderView, RecordingReport};
+pub use manager::{Continuation, MediaSegment, RecordOptions, Recorder, RecorderView, RecordingReport, SegmentTap};
 
 /// Why capture stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
