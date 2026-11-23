@@ -656,4 +656,41 @@ tags = [\"kick\"]").unwrap();
 privacy = \"secret\"").is_err());
         assert_eq!("Public".parse::<Privacy>().unwrap(), Privacy::Public);
     }
+
+    #[test]
+    fn ai_and_render_sections_parse_and_validate() {
+        let s: Settings = toml::from_str(
+            "[openai]
+api_base = \"https://api.openai.com/v1/\"
+             [highlights]
+model = \"gpt-6-luna\"
+reasoning_effort = \"\"
+             [render]
+layout = \"crop\"
+             [render.channels.xqc]
+layout = \"split\"
+facecam = \"0.75,0,0.25,0.33\"
+facecam_height = 0.35
+",
+        )
+        .unwrap();
+        s.validate().unwrap();
+        assert_eq!(s.highlights.model, "gpt-6-luna");
+        assert_eq!(s.render.channels["xqc"].facecam.as_deref(), Some("0.75,0,0.25,0.33"));
+        let bad = |f: &dyn Fn(&mut Settings)| {
+            let mut s = Settings::default();
+            f(&mut s);
+            s.validate().is_err()
+        };
+        assert!(bad(&|s| s.render.layout = "zoom".into()));
+        assert!(bad(&|s| s.render.highlight_color = "yellow".into()));
+        assert!(bad(&|s| {
+            s.render.channels.insert("x".into(), ChannelRender { layout: Some("split".into()), ..ChannelRender::default() });
+        }));
+        assert!(bad(&|s| s.highlights.section_minutes = 1));
+        assert!(bad(&|s| s.openai.api_base = "http://api.openai.com/v1/".into()));
+        assert!(bad(&|s| s.transcription.chunk_minutes = 20));
+        assert!(toml::from_str::<Settings>("[transcription]
+api_key = \"sk\"").is_err(), "the key moved to [openai]");
+    }
 }

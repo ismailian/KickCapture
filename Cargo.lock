@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "kickcapture-cli"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1062,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "kickcapture-clips"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "kickcapture-core",
@@ -1076,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "kickcapture-core"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "blake3",
@@ -1101,7 +1101,7 @@ dependencies = [
 
 [[package]]
 name = "kickcapture-openai"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "bytes",
  "fastrand",
@@ -1117,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "kickcapture-render"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "tempfile",
  "thiserror",
@@ -1128,7 +1128,7 @@ dependencies = [
 
 [[package]]
 name = "kickcapture-review"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
@@ -1147,7 +1147,7 @@ dependencies = [
 
 [[package]]
 name = "kickcapture-youtube"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
