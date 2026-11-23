@@ -2,7 +2,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("cannot make clips: {0}")]
+    #[error("{0}")]
     Recording(String),
 
     #[error("unsupported recording: {0}")]

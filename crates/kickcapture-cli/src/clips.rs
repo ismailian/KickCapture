@@ -5,16 +5,21 @@ use std::{path::Path, process::ExitCode, time::Instant};
 
 use anyhow::{Context, Result};
 use kickcapture_clips::{
-    ClipInfo, ClipOptions, clips::list_clips, detect::DetectOptions, make_clips, transcript::TRANSCRIPT_FILE,
+    ClipInfo, ClipOptions,
+    clips::list_clips,
+    detect::DetectOptions,
+    make_clips,
+    transcript::{SnapOptions, TRANSCRIPT_FILE},
 };
 use kickcapture_core::{
+    config::Settings,
     storage::{MANIFEST_FILE, Manifest},
     util::{format_hms, parse_duration, secs_f64},
 };
 
 use crate::{args::ClipsArgs, commands::exit};
 
-pub async fn clips_cmd(args: ClipsArgs) -> Result<ExitCode> {
+pub async fn clips_cmd(settings: Settings, args: ClipsArgs) -> Result<ExitCode> {
     let dir = args.dir.clone();
     if args.list {
         let clips = list_clips(&dir)?;
@@ -45,7 +50,9 @@ pub async fn clips_cmd(args: ClipsArgs) -> Result<ExitCode> {
         post: secs(&args.after, "--after")?,
         ..DetectOptions::default()
     };
-    let opts = ClipOptions { detect, force: args.force };
+    let t = &settings.transcription;
+    let snap = t.snap_to_sentences.then_some(SnapOptions { max_shift: t.context_seconds as f64, max_len: detect.max_len });
+    let opts = ClipOptions { detect, force: args.force, snap };
     eprintln!(" Analysing audio and chat of {} ...", dir.display());
     let started = Instant::now();
     let d = dir.clone();
@@ -65,8 +72,13 @@ pub async fn clips_cmd(args: ClipsArgs) -> Result<ExitCode> {
         return Ok(ExitCode::from(exit::OK));
     }
     print_table(&report.clips.iter().map(|(p, i)| (p.as_path(), i)).collect::<Vec<_>>());
-    eprintln!("\n Next: transcribe them (optional), review them, then publish the ones you want:");
-    eprintln!("   kickcapture transcribe {}", dir.display());
+    if report.transcribed > 0 {
+        eprintln!(" {} clip(s) got transcripts and subtitles from the stream transcript.", report.transcribed);
+    }
+    eprintln!("\n Next: review them, then publish the ones you want:");
+    if report.transcribed == 0 {
+        eprintln!("   kickcapture transcribe {}   (optional: transcripts and subtitles)", dir.display());
+    }
     eprintln!("   kickcapture publish {}", report.clips[0].0.display());
     Ok(ExitCode::from(exit::OK))
 }

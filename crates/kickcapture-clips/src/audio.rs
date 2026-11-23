@@ -148,6 +148,36 @@ pub fn mono(timeline: &Timeline, spans: Range<usize>) -> Result<MonoAudio> {
     Ok(MonoAudio { samples, sample_rate: sample_rate.max(1), start })
 }
 
+/// Converts `samples` from `from` Hz to `to` Hz with a windowed-sinc
+/// (Hann) low-pass, good enough for speech recognition.
+pub fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from == to || samples.is_empty() || from == 0 || to == 0 {
+        return samples.to_vec();
+    }
+    const HALF_TAPS: f64 = 16.0;
+    let ratio = f64::from(to) / f64::from(from);
+    // Below the new Nyquist frequency when downsampling.
+    let cutoff = ratio.min(1.0) * 0.94;
+    let half = HALF_TAPS / cutoff;
+    let n_out = (samples.len() as f64 * ratio).floor() as usize;
+    let mut out = Vec::with_capacity(n_out);
+    for n in 0..n_out {
+        let center = n as f64 / ratio;
+        let (a, b) = ((center - half).ceil().max(0.0) as usize, ((center + half).floor() as usize).min(samples.len() - 1));
+        let (mut acc, mut norm) = (0.0f64, 0.0f64);
+        for (k, &x) in samples.iter().enumerate().take(b + 1).skip(a) {
+            let d = center - k as f64;
+            let sinc = if d.abs() < 1e-9 { 1.0 } else { (std::f64::consts::PI * cutoff * d).sin() / (std::f64::consts::PI * cutoff * d) };
+            let w = 0.5 + 0.5 * (std::f64::consts::PI * d / half).cos();
+            let h = sinc * w;
+            acc += f64::from(x) * h;
+            norm += h;
+        }
+        out.push(if norm.abs() > 1e-12 { (acc / norm) as f32 } else { 0.0 });
+    }
+    out
+}
+
 fn make_decoder((profile, rate, channels): (u8, u32, u8)) -> Result<Box<dyn Decoder>> {
     let sf_index = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
         .iter()
@@ -161,4 +191,30 @@ fn make_decoder((profile, rate, channels): (u8, u32, u8)) -> Result<Box<dyn Deco
     symphonia::default::get_codecs()
         .make(&params, &DecoderOptions::default())
         .map_err(|e| Error::Audio(format!("no AAC decoder: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tone(freq: f64, rate: u32, secs: f64) -> Vec<f32> {
+        (0..(f64::from(rate) * secs) as usize).map(|i| (2.0 * std::f64::consts::PI * freq * i as f64 / f64::from(rate)).sin() as f32 * 0.5).collect()
+    }
+
+    fn rms(v: &[f32]) -> f64 {
+        (v.iter().map(|&x| f64::from(x) * f64::from(x)).sum::<f64>() / v.len() as f64).sqrt()
+    }
+
+    #[test]
+    fn resampling_keeps_speech_and_removes_aliases() {
+        // 1 kHz passes at the same level; 12 kHz (above 8 kHz) is filtered out.
+        let speech = resample(&tone(1000.0, 48_000, 0.5), 48_000, 16_000);
+        assert_eq!(speech.len(), 8000);
+        let inner = &speech[200..7800];
+        assert!((rms(inner) - 0.5 / 2f64.sqrt()).abs() < 0.02, "{}", rms(inner));
+        let alias = resample(&tone(12_000.0, 48_000, 0.5), 48_000, 16_000);
+        assert!(rms(&alias[200..7800]) < 0.02, "{}", rms(&alias[200..7800]));
+        assert_eq!(resample(&[0.1, 0.2], 16_000, 16_000), [0.1, 0.2]);
+        assert_eq!(resample(&tone(440.0, 44_100, 1.0), 44_100, 16_000).len(), 16_000);
+    }
 }

@@ -67,7 +67,7 @@ fn recording(dir: &Path, skip: &[u64]) -> Vec<u8> {
 }
 
 fn opts() -> ClipOptions {
-    ClipOptions { detect: DetectOptions { min_gap: 15.0, pre: 6.0, post: 4.0, min_len: 6.0, ..DetectOptions::default() }, force: false }
+    ClipOptions { detect: DetectOptions { min_gap: 15.0, pre: 6.0, post: 4.0, min_len: 6.0, ..DetectOptions::default() }, force: false, snap: None }
 }
 
 fn clip_bytes(dir: &Path) -> Vec<u8> {
@@ -171,7 +171,7 @@ fn a_chat_reaction_finds_a_quiet_moment() {
     lines.push(ChatLine::Status { recv: w + Duration::seconds(61), connected: false, reason: None });
     chat(tmp.path(), &lines);
 
-    let o = ClipOptions { detect: DetectOptions { min_gap: 10.0, chat_lag: 4.0, ..opts().detect }, force: false };
+    let o = ClipOptions { detect: DetectOptions { min_gap: 10.0, chat_lag: 4.0, ..opts().detect }, force: false, snap: None };
     let report = make_clips(tmp.path(), &o).unwrap();
 
     assert_eq!(report.chat_messages, n);
@@ -194,7 +194,7 @@ fn missing_segments_shift_nothing() {
     assert_eq!(t.stream_time(start_wall() + Duration::seconds(45)), Some(39.0));
     assert_eq!(t.stream_time(start_wall() + Duration::seconds(12)), None, "inside the gap");
 
-    let report = make_clips(tmp.path(), &ClipOptions { detect: opts().detect, force: false }).unwrap();
+    let report = make_clips(tmp.path(), &ClipOptions { detect: opts().detect, force: false, snap: None }).unwrap();
     let second = &report.clips.last().unwrap().1;
     assert!((37.0..41.0).contains(&second.peak), "{}", second.peak);
     // After the 6 s gap, wall time = stream time + 6 s.
@@ -369,5 +369,127 @@ mod transcription {
         std::fs::write(clip.join("clip.json"), serde_json::to_vec(&info).unwrap()).unwrap();
         let err = TranscriptionJob::prepare(&clip, 0.0).unwrap_err();
         assert!(err.to_string().contains("does not belong"), "{err}");
+    }
+}
+
+mod stream_transcription {
+    use kickcapture_clips::{
+        stream::{PARTS_DIR, STREAM_TRANSCRIPT_FILE, StreamJob, StreamTranscript, TRANSCRIBE_RATE},
+        transcript::{ClipTranscript, Phrase, RawTranscript, SUBTITLES_FILE, SnapOptions, TimedWord, TranscriptionJob},
+    };
+
+    use super::*;
+
+    fn whisper(chunk_start: f64, phrases: &[(f64, f64, &str)]) -> RawTranscript {
+        RawTranscript {
+            model: "whisper-1".into(),
+            language: Some("english".into()),
+            text: String::new(),
+            phrases: phrases.iter().map(|&(s, e, t)| Phrase { start: s - chunk_start, end: e - chunk_start, text: t.into() }).collect(),
+            words: phrases
+                .iter()
+                .map(|&(s, e, t)| TimedWord { start: s - chunk_start, end: e - chunk_start, word: t.split(' ').next().unwrap().into() })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn chunks_resume_merge_and_give_clips_their_subtitles() {
+        let tmp = tempfile::tempdir().unwrap();
+        recording(tmp.path(), &[]);
+        let job = StreamJob::open(tmp.path(), "whisper-1", Some("en"), 20.0, false).unwrap();
+        let st = job.status();
+        assert!(st.chunks >= 3, "60 s in chunks of at most 20 s: {st:?}");
+        assert_eq!(st.pending.len(), st.chunks - st.silent);
+        let mut covered = 0.0;
+        for i in 0..st.chunks {
+            let c = job.chunk(i);
+            assert!(c.duration() <= 20.0 + 1e-9 && (c.start - covered).abs() < 1e-9, "contiguous: {c:?}");
+            covered = c.end;
+        }
+        assert!((covered - 60.0).abs() < 1e-6);
+        // 16 kHz audio of exactly the chunk.
+        // The chunk with the moment at 20-23 s, and another one.
+        let moment = *st.pending.iter().find(|&&i| (job.chunk(i).start..job.chunk(i).end).contains(&21.0)).unwrap();
+        let p0 = *st.pending.iter().find(|&&i| i != moment).unwrap();
+        let first = job.chunk(p0).clone();
+        let audio = job.audio(p0).unwrap();
+        assert!(((audio.len() as f64 / f64::from(TRANSCRIBE_RATE)) - first.duration()).abs() < 0.05, "{}", audio.len());
+
+        // The first chunk is done, then the run is interrupted.
+        job.save(p0, whisper(first.start, &[(first.start + 0.5, first.start + 1.0, "hello")])).unwrap();
+        assert!(job.finish().is_err(), "chunks are missing");
+        drop(job);
+        let job = StreamJob::open(tmp.path(), "whisper-1", Some("en"), 20.0, false).unwrap();
+        assert_eq!(job.status().pending.len(), st.pending.len() - 1, "the finished chunk is kept");
+        // Another model needs --force.
+        assert!(StreamJob::open(tmp.path(), "gpt-transcribe", None, 30.0, false).is_err());
+
+        for i in job.status().pending {
+            let c = job.chunk(i).clone();
+            let mut phrases = vec![];
+            if i == moment {
+                // A sentence that runs into the moment, then a loop.
+                let s0 = (c.start + 0.5).max(21.0 - 6.0);
+                phrases.push((s0, 21.0, "so I walk in and"));
+                phrases.push((21.0, 21.5, "no way"));
+                phrases.push((21.5, 22.0, "no way"));
+                phrases.push((22.0, 22.5, "No way!"));
+            }
+            job.save(i, whisper(c.start, &phrases)).unwrap();
+        }
+        let t = job.finish().unwrap();
+        assert!(t.timestamps);
+        assert_eq!(t.recording_id, "rec1");
+        let texts: Vec<&str> = t.phrases.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(texts.iter().filter(|x| x.to_lowercase().starts_with("no way")).count(), 2, "the loop is cut: {texts:?}");
+        assert!(tmp.path().join(STREAM_TRANSCRIPT_FILE).is_file() && tmp.path().join(PARTS_DIR).is_dir());
+        assert_eq!(StreamTranscript::load(tmp.path()).unwrap().unwrap(), t);
+
+        // Clips made now get their transcript from it, and sentence-aligned cuts.
+        let snap = SnapOptions { max_shift: 8.0, max_len: 60.0 };
+        let report = make_clips(tmp.path(), &ClipOptions { snap: Some(snap), ..opts() }).unwrap();
+        assert!(report.transcribed >= 1, "{report:?}");
+        let (dir, info) = report.clips.iter().find(|(_, i)| i.peak > 18.0 && i.peak < 24.0).expect("the 20 s moment");
+        let ct = ClipTranscript::load(dir).unwrap().unwrap();
+        assert!(ct.timestamps && ct.text.contains("so I walk in"), "{ct:?}");
+        assert!(dir.join(SUBTITLES_FILE).is_file());
+        let setup = t.phrases.iter().find(|p| p.text.starts_with("so I")).unwrap().start;
+        assert!(info.start <= setup, "the clip holds the whole sentence: {} > {setup}", info.start);
+
+        // A sentence cut by the clip start moves the cut, from the stream
+        // transcript alone (no audio decoded, nothing sent).
+        let (dir, info) = (dir.clone(), info.clone());
+        let mut st = t.clone();
+        st.phrases = vec![Phrase { start: info.start - 3.0, end: info.start + 1.5, text: "Wait for it.".into() }];
+        st.words.clear();
+        let r = TranscriptionJob::from_stream(&dir, &st, Some(snap)).unwrap();
+        let (_, _, new_s, _) = r.snapped.expect("re-cut");
+        assert!(new_s <= info.start - 3.0, "{new_s}");
+        assert_eq!(ClipInfo::load(&dir).unwrap().original, Some((info.start, info.end)));
+        assert_eq!(r.transcript.text, "Wait for it.");
+        // A transcript of another recording is refused.
+        st.recording_id = "other".into();
+        assert!(TranscriptionJob::from_stream(&dir, &st, None).is_err());
+    }
+
+    #[test]
+    fn text_only_chunks_are_timed_by_the_chunk() {
+        let tmp = tempfile::tempdir().unwrap();
+        recording(tmp.path(), &[]);
+        let job = StreamJob::open(tmp.path(), "gpt-transcribe", None, 30.0, false).unwrap();
+        for i in job.status().pending {
+            let raw = RawTranscript { model: "gpt-transcribe".into(), text: format!("chunk {i} text"), ..RawTranscript::default() };
+            job.save(i, raw).unwrap();
+        }
+        let t = job.finish().unwrap();
+        assert!(!t.timestamps);
+        assert!(t.words.is_empty());
+        for (p, c) in t.phrases.iter().zip(&t.chunks) {
+            assert_eq!((p.start, p.end), *c);
+        }
+        // No subtitles from text-only transcripts.
+        let report = make_clips(tmp.path(), &opts()).unwrap();
+        assert_eq!(report.transcribed, 0);
     }
 }

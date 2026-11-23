@@ -9,6 +9,7 @@
 //! clips     moments -> segment-aligned byte ranges -> clips/NN/clip.ts
 //! transcript  clip audio for speech-to-text; transcript.json, clip.srt,
 //!             cuts moved out to sentence boundaries
+//! stream    whole-stream transcription in chunks -> <recording>/transcript.json
 //! ```
 //!
 //! Cuts are lossless: a clip is a run of whole segments copied out of
@@ -24,6 +25,7 @@ pub mod clips;
 pub mod detect;
 pub mod error;
 pub mod timeline;
+pub mod stream;
 pub mod transcript;
 mod ts;
 

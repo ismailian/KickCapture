@@ -18,6 +18,7 @@ pub struct Settings {
     pub network: NetworkSettings,
     pub storage: StorageSettings,
     pub youtube: YoutubeSettings,
+    pub openai: OpenAiSettings,
     pub transcription: TranscriptionSettings,
 }
 
@@ -258,9 +259,35 @@ Category: {category}".into(),
     }
 }
 
-/// Clip transcription with the OpenAI API (`kickcapture transcribe`).
-///
-/// The API key comes from `OPENAI_API_KEY` (preferred) or `api_key`.
+/// The OpenAI API, used for transcription and for finding moments.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OpenAiSettings {
+    /// Prefer the `OPENAI_API_KEY` environment variable over storing it here.
+    pub api_key: Option<String>,
+    /// OpenAI-compatible API base URL.
+    pub api_base: String,
+}
+
+impl Default for OpenAiSettings {
+    fn default() -> Self {
+        Self { api_key: None, api_base: "https://api.openai.com/v1/".into() }
+    }
+}
+
+impl OpenAiSettings {
+    /// `OPENAI_API_KEY` from the environment, else the config value.
+    pub fn api_key(&self) -> Option<String> {
+        std::env::var("OPENAI_API_KEY")
+            .ok()
+            .or_else(|| self.api_key.clone())
+            .map(|k| k.trim().to_owned())
+            .filter(|k| !k.is_empty())
+    }
+}
+
+/// Transcription with the OpenAI API (`kickcapture transcribe`): clips, or
+/// whole streams in chunks (`--full`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TranscriptionSettings {
@@ -275,9 +302,15 @@ pub struct TranscriptionSettings {
     pub context_seconds: u64,
     /// Move clip cuts out to sentence boundaries (timestamp models only).
     pub snap_to_sentences: bool,
-    pub api_key: Option<String>,
-    /// OpenAI-compatible API base URL.
-    pub api_base: String,
+    /// Whole-stream transcription: longest chunk for timestamp models, in
+    /// minutes (1-12; the API takes at most 25 MB, about 13 minutes).
+    pub chunk_minutes: u64,
+    /// Whole-stream transcription with text-only models: chunk length in
+    /// seconds (10-120). Each chunk's text is timed by its chunk, so short
+    /// chunks place speech more precisely.
+    pub text_chunk_seconds: u64,
+    /// Chunks transcribed at the same time (1-8).
+    pub concurrency: usize,
 }
 
 impl Default for TranscriptionSettings {
@@ -287,20 +320,10 @@ impl Default for TranscriptionSettings {
             language: None,
             context_seconds: 8,
             snap_to_sentences: true,
-            api_key: None,
-            api_base: "https://api.openai.com/v1/".into(),
+            chunk_minutes: 10,
+            text_chunk_seconds: 30,
+            concurrency: 3,
         }
-    }
-}
-
-impl TranscriptionSettings {
-    /// `OPENAI_API_KEY` from the environment, else the config value.
-    pub fn api_key(&self) -> Option<String> {
-        std::env::var("OPENAI_API_KEY")
-            .ok()
-            .or_else(|| self.api_key.clone())
-            .map(|k| k.trim().to_owned())
-            .filter(|k| !k.is_empty())
     }
 }
 
@@ -389,9 +412,18 @@ impl Settings {
         if t.language.as_deref().is_some_and(|l| l.len() != 2 || !l.bytes().all(|b| b.is_ascii_lowercase())) {
             return Err(Error::Config("transcription.language must be an ISO-639-1 code such as `en`".into()));
         }
-        match url::Url::parse(&t.api_base) {
+        if !(1..=12).contains(&t.chunk_minutes) {
+            return Err(Error::Config("transcription.chunk_minutes must be 1..=12".into()));
+        }
+        if !(10..=120).contains(&t.text_chunk_seconds) {
+            return Err(Error::Config("transcription.text_chunk_seconds must be 10..=120".into()));
+        }
+        if !(1..=8).contains(&t.concurrency) {
+            return Err(Error::Config("transcription.concurrency must be 1..=8".into()));
+        }
+        match url::Url::parse(&self.openai.api_base) {
             Ok(u) if u.scheme() == "https" || matches!(u.host_str(), Some("127.0.0.1" | "localhost")) => {}
-            _ => return Err(Error::Config("transcription.api_base must be an https URL".into())),
+            _ => return Err(Error::Config("openai.api_base must be an https URL".into())),
         }
         if self.youtube.category_id.is_empty() || !self.youtube.category_id.bytes().all(|b| b.is_ascii_digit()) {
             return Err(Error::Config("youtube.category_id must be a numeric YouTube category id".into()));

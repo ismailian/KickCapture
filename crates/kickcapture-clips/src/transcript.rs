@@ -1,7 +1,7 @@
 //! Clip transcripts: `transcript.json` and `clip.srt` next to `clip.ts`,
 //! and moving cuts out to sentence boundaries.
 //!
-//! The speech-to-text call itself lives elsewhere (`kickcapture-transcribe`);
+//! The speech-to-text call itself lives elsewhere (`kickcapture-openai`);
 //! this module prepares the audio ([`TranscriptionJob::prepare`]) and applies
 //! the result ([`TranscriptionJob::finish`]).
 
@@ -14,6 +14,7 @@ use crate::{
     CLIP_FILE, CLIP_INFO, ClipInfo, Error, Result,
     audio::{MonoAudio, mono},
     clips::write_clip,
+    stream::StreamTranscript,
     timeline::Timeline,
 };
 
@@ -106,6 +107,46 @@ impl TranscriptionJob {
     /// Loads the clip in `clip_dir` (`<recording>/clips/NN`) and decodes its
     /// audio, with `context` seconds around it (rounded out to segments).
     pub fn prepare(clip_dir: &Path, context: f64) -> Result<Self> {
+        let mut job = Self::load(clip_dir)?;
+        let (timeline, base, current) = (&job.timeline, &job.base, &job.current);
+        // Text-only results cannot be trimmed, so they get exactly the clip.
+        let window = if context > 0.0 {
+            let (s, e) = (timeline.spans[base.start].start, timeline.spans[base.end - 1].end());
+            let w = timeline.covering((s - context).max(0.0), (e + context).min(timeline.duration)).unwrap_or(base.clone());
+            w.start.min(current.start)..w.end.max(current.end)
+        } else {
+            current.clone()
+        };
+        job.audio = mono(timeline, window)?;
+        Ok(job)
+    }
+
+    /// Gives the clip its part of a whole-stream transcript (no audio is
+    /// decoded and nothing is sent anywhere): `transcript.json`, `clip.srt`
+    /// and, with `snap`, sentence-aligned cuts.
+    pub fn from_stream(clip_dir: &Path, stream: &StreamTranscript, snap: Option<SnapOptions>) -> Result<FinishReport> {
+        if !stream.timestamps {
+            return Err(Error::Recording("the stream transcript has no timestamps (text-only model)".into()));
+        }
+        let job = Self::load(clip_dir)?;
+        if stream.recording_id != job.info.recording_id {
+            return Err(Error::Recording("the transcript belongs to another recording".into()));
+        }
+        let (s, e) = (job.info.start.min(job.info.original.map_or(f64::MAX, |o| o.0)), job.info.end.max(job.info.original.map_or(0.0, |o| o.1)));
+        let (from, to) = (s - 120.0, e + 120.0);
+        let raw = RawTranscript {
+            model: stream.model.clone(),
+            language: stream.language.clone(),
+            text: String::new(),
+            phrases: stream.phrases_between(from, to).cloned().collect(),
+            words: stream.words_between(from, to).cloned().collect(),
+        };
+        // Times are already stream time: the empty audio starts at 0.
+        job.finish(raw, snap)
+    }
+
+    /// The clip and its recording, without audio.
+    fn load(clip_dir: &Path) -> Result<Self> {
         if !clip_dir.join(CLIP_INFO).is_file() {
             return Err(Error::Recording(format!("{} is not a clip (no {CLIP_INFO})", clip_dir.display())));
         }
@@ -123,15 +164,7 @@ impl TranscriptionJob {
             Some((s, e)) => timeline.covering(s, e).unwrap_or_else(|| current.clone()),
             None => current.clone(),
         };
-        // Text-only results cannot be trimmed, so they get exactly the clip.
-        let window = if context > 0.0 {
-            let (s, e) = (timeline.spans[base.start].start, timeline.spans[base.end - 1].end());
-            let w = timeline.covering((s - context).max(0.0), (e + context).min(timeline.duration)).unwrap_or(base.clone());
-            w.start.min(current.start)..w.end.max(current.end)
-        } else {
-            current.clone()
-        };
-        let audio = mono(&timeline, window)?;
+        let audio = MonoAudio { samples: Vec::new(), sample_rate: 1, start: 0.0 };
         Ok(Self { clip_dir: clip_dir.to_path_buf(), info, timeline, base, current, audio })
     }
 

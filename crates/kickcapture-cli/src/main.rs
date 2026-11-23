@@ -49,7 +49,7 @@ fn main() -> ExitCode {
             Command::Watch(args) => watch::watch(settings, args, banner).await,
             Command::Inspect(args) => commands::inspect_cmd(args).await,
             Command::Recover(args) => commands::recover(settings, args, banner).await,
-            Command::Clips(args) => clips::clips_cmd(args).await,
+            Command::Clips(args) => clips::clips_cmd(settings, args).await,
             Command::Transcribe(args) => transcribe::transcribe_cmd(settings, args).await,
             Command::Publish(args) => youtube::publish_cmd(settings, config_path, args).await,
             Command::Youtube(cmd) => youtube::youtube_cmd(settings, config_path, cmd).await,

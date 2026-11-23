@@ -40,6 +40,7 @@ Quick start
     kickcapture clips recordings/xqc/2026-11-19_18-30-00          # find highlights -> clips/01, 02, ...
     kickcapture clips recordings/xqc/2026-11-19_18-30-00 --list   # show them again
     kickcapture transcribe recordings/xqc/2026-11-19_18-30-00     # all its clips (OPENAI_API_KEY)
+    kickcapture transcribe --full recordings/xqc/2026-11-19_18-30-00   # the whole stream, in chunks
     kickcapture transcribe <clip dir> --model gpt-transcribe --language en
     kickcapture youtube login                     # sign in to YouTube once (browser); also: logout, status
     kickcapture publish recordings/xqc/2026-11-19_18-30-00/clips/03 --privacy unlisted
@@ -89,9 +90,9 @@ for you to review; nothing is published automatically.
   Re-running refuses to overwrite clips you may have reviewed unless `--force`.
 - Not yet: FFmpeg rendering (burned-in captions, 9:16 for Shorts). See docs/clipping-plan.md.
 
-Transcription (crate `kickcapture-transcribe`, `kickcapture transcribe <clip or recording>...`) sends
+Transcription (crate `kickcapture-openai`, `kickcapture transcribe <clip or recording>...`) sends
 each clip's audio to the OpenAI transcription API and writes `transcript.json` next to `clip.ts`. The
-API key comes from `OPENAI_API_KEY` (or `transcription.api_key`) and is never logged. `--model`
+API key comes from `OPENAI_API_KEY` (or `openai.api_key`) and is never logged. `--model`
 switches freely between models (default `transcription.model = "whisper-1"`):
 - `whisper-1` returns phrase and word timestamps, so it also writes `clip.srt` subtitles and moves
   cuts that land mid-sentence out to the sentence boundary. The clip is sent with
@@ -105,6 +106,20 @@ switches freely between models (default `transcription.model = "whisper-1"`):
   limit). The prompt names the channel and stream title, which helps with names. Rate limits and
   server errors are retried; clips that already have a transcript are skipped unless `--force`; a
   published clip is never re-cut (it must keep matching its video).
+- Whisper's own signs of a hallucination (high no-speech probability, looping text, very low
+  confidence) drop that phrase.
+
+Whole-stream transcription (`kickcapture transcribe --full <recording>...`) transcribes everything,
+which `clips --ai` needs to find moments from what is said:
+- The audio is cut into chunks at the quietest second near each chunk's end, so words are not split:
+  up to `transcription.chunk_minutes` (10) for Whisper, `text_chunk_seconds` (30) for the text-only
+  models, whose text is then timed by its chunk. Chunks are sent as 16 kHz mono WAV (a 10-minute
+  chunk is 19 MB), `transcription.concurrency` (3) at a time; silent chunks are not sent.
+- Every finished chunk is saved in `transcript.parts/`, so Ctrl+C, a crash or a failed chunk loses
+  nothing: run the same command again and it continues. `--force` starts over (also needed to switch
+  models). The result is `<recording>/transcript.json` (phrases and words on the stream timeline).
+- Clips made afterwards get `transcript.json`, `clip.srt` and sentence-aligned cuts from it, with no
+  further API calls.
 
 YouTube publishing (crate `kickcapture-youtube`, `kickcapture publish <path>...`) is always started by
 you; nothing is uploaded automatically. A path is a clip directory (`clips/NN`: its clip.ts) or a
@@ -158,7 +173,7 @@ Workspace layout (implementation)
       inspect     streaming TS (PCR duration, CC errors) / MP4 box analysis
       monitor     lock-free metrics
     crates/kickcapture-clips  lib: timeline, TS audio demux + AAC decode, loudness/chat signals, cutting
-    crates/kickcapture-transcribe  lib: OpenAI transcription client (Whisper / GPT models), WAV encoding
+    crates/kickcapture-openai  lib: OpenAI client: transcription (Whisper / GPT), structured JSON answers
     crates/kickcapture-youtube  lib: OAuth (loopback + PKCE), token store, resumable uploads, metadata
     crates/kickcapture-cli    binary: clap commands, in-place progress display, logging
 

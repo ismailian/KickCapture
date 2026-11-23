@@ -1,7 +1,10 @@
-//! Speech-to-text through the OpenAI transcription API
-//! (`POST /v1/audio/transcriptions`).
+//! The OpenAI API for KickCapture:
 //!
-//! The model is a parameter, so Whisper and the GPT transcription models are
+//! - speech-to-text (`POST /v1/audio/transcriptions`), see [`OpenAiClient::transcribe`];
+//! - structured JSON answers from a language model (`POST /v1/responses`
+//!   with a strict JSON schema), see [`responses`].
+//!
+//! For transcription the model is a parameter, so Whisper and the GPT transcription models are
 //! interchangeable. What comes back differs:
 //!
 //! | model                                    | text | phrase + word timestamps |
@@ -14,6 +17,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_debug_implementations, rust_2018_idioms)]
 
+pub mod responses;
 pub mod wav;
 
 use std::{fmt, time::Duration};
@@ -38,7 +42,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("no OpenAI API key: set OPENAI_API_KEY (or transcription.api_key in the config file)")]
+    #[error("no OpenAI API key: set OPENAI_API_KEY (or openai.api_key in the config file)")]
     NoApiKey,
 
     #[error("OpenAI rejected the API key (HTTP {0}); check OPENAI_API_KEY")]
@@ -53,8 +57,14 @@ pub enum Error {
     #[error("unexpected response from OpenAI: {0}")]
     Protocol(String),
 
-    #[error("invalid transcription request: {0}")]
+    #[error("invalid request: {0}")]
     Invalid(String),
+
+    #[error("the model declined to answer: {0}")]
+    Refused(String),
+
+    #[error("the model's answer was cut off ({0}); try a smaller section or a larger output limit")]
+    Incomplete(String),
 
     #[error("operation cancelled")]
     Cancelled,
@@ -110,6 +120,26 @@ pub struct Segment {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_speech_prob: Option<f64>,
+    /// Mean token log probability (very low: probably misheard).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avg_logprob: Option<f64>,
+    /// gzip compression ratio of the text (high: repeated, looping text).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compression_ratio: Option<f64>,
+}
+
+impl Segment {
+    /// Whisper's own signs of a hallucination: silence or music it "heard"
+    /// as speech, or looping text (thresholds from the Whisper reference
+    /// implementation).
+    pub fn is_probably_hallucinated(&self) -> bool {
+        let no_speech = self.no_speech_prob.unwrap_or(0.0);
+        let logprob = self.avg_logprob.unwrap_or(0.0);
+        no_speech >= 0.8
+            || (no_speech >= 0.6 && logprob < -1.0)
+            || self.compression_ratio.is_some_and(|c| c > 2.4)
+            || logprob < -1.5
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -171,22 +201,32 @@ impl OpenAiClient {
                 req.audio.len() / (1024 * 1024)
             )));
         }
-        let mut attempt = 0;
+        self.with_retries("transcription", cancel, || self.attempt(req)).await
+    }
+
+    /// Runs `attempt` until it succeeds, fails permanently, or is cancelled;
+    /// rate limits and server errors are retried with backoff.
+    pub(crate) async fn with_retries<T, F, Fut>(&self, what: &str, cancel: &CancellationToken, attempt: F) -> Result<T>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = std::result::Result<T, (Error, Option<Duration>)>>,
+    {
+        let mut n = 0;
         loop {
-            attempt += 1;
+            n += 1;
             let result = tokio::select! {
                 biased;
                 () = cancel.cancelled() => return Err(Error::Cancelled),
-                r = self.attempt(req) => r,
+                r = attempt() => r,
             };
             match result {
                 Ok(t) => return Ok(t),
-                Err((e, retry_after)) if e.is_transient() && attempt < MAX_ATTEMPTS => {
-                    let backoff = Duration::from_millis(1000 * (1 << (attempt - 1)))
+                Err((e, retry_after)) if e.is_transient() && n < MAX_ATTEMPTS => {
+                    let backoff = Duration::from_millis(1000 * (1 << (n - 1)))
                         .mul_f64(0.8 + fastrand::f64() * 0.4)
                         .max(retry_after.unwrap_or_default())
                         .min(Duration::from_secs(60));
-                    tracing::warn!(error = %e, attempt, wait_ms = backoff.as_millis() as u64, "transcription failed; retrying");
+                    tracing::warn!(error = %e, attempt = n, wait_ms = backoff.as_millis() as u64, "{what} failed; retrying");
                     tokio::select! {
                         biased;
                         () = cancel.cancelled() => return Err(Error::Cancelled),
@@ -196,6 +236,34 @@ impl OpenAiClient {
                 Err((e, _)) => return Err(e),
             }
         }
+    }
+
+    /// Sends a prepared request; returns the status, `Retry-After` and body.
+    pub(crate) async fn send(
+        &self,
+        req: reqwest::RequestBuilder,
+    ) -> std::result::Result<(StatusCode, bytes::Bytes), (Error, Option<Duration>)> {
+        let resp = req.bearer_auth(&self.api_key).send().await.map_err(|e| (network(&e), None))?;
+        let status = resp.status();
+        let retry_after = resp
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(Duration::from_secs);
+        let body = resp.bytes().await.map_err(|e| (network(&e), None))?;
+        if !status.is_success() {
+            return Err((api_error(status, &body), retry_after));
+        }
+        Ok((status, body))
+    }
+
+    pub(crate) fn endpoint(&self, path: &str) -> Url {
+        self.api_base.join(path).expect("static path")
+    }
+
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.http
     }
 
     async fn attempt(&self, req: &Request<'_>) -> std::result::Result<Transcription, (Error, Option<Duration>)> {
@@ -218,29 +286,9 @@ impl OpenAiClient {
         if let Some(p) = req.prompt.filter(|p| !p.trim().is_empty()) {
             form = form.text("prompt", p.chars().take(MAX_PROMPT_CHARS).collect::<String>());
         }
-        let url = self.api_base.join("audio/transcriptions").expect("static path");
         // Generous: the server transcribes before it answers.
         let timeout = Duration::from_secs(120 + req.audio.len() as u64 / (64 * 1024));
-        let resp = self
-            .http
-            .post(url)
-            .bearer_auth(&self.api_key)
-            .multipart(form)
-            .timeout(timeout)
-            .send()
-            .await
-            .map_err(|e| (network(&e), None))?;
-        let status = resp.status();
-        let retry_after = resp
-            .headers()
-            .get(RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .map(Duration::from_secs);
-        let body = resp.bytes().await.map_err(|e| (network(&e), None))?;
-        if !status.is_success() {
-            return Err((api_error(status, &body), retry_after));
-        }
+        let (_, body) = self.send(self.http.post(self.endpoint("audio/transcriptions")).multipart(form).timeout(timeout)).await?;
         parse(req.model, timestamps, &body).map_err(|e| (e, None))
     }
 }

@@ -12,7 +12,9 @@ use crate::{
     Error, HOP_SECONDS, Result, audio,
     chat::{ChatSignal, chat_signal, is_hype_token, is_meaningful, tokens},
     detect::{DetectOptions, Moment, detect, score},
+    stream::StreamTranscript,
     timeline::Timeline,
+    transcript::{SnapOptions, TranscriptionJob},
 };
 
 pub const CLIPS_DIR: &str = "clips";
@@ -26,6 +28,9 @@ pub struct ClipOptions {
     pub detect: DetectOptions,
     /// Replace an existing `clips/` directory.
     pub force: bool,
+    /// With a whole-stream transcript (with timestamps): move cuts to
+    /// sentence boundaries like this. Clips get their transcript either way.
+    pub snap: Option<SnapOptions>,
 }
 
 /// `clip.json`: what was cut and why.
@@ -93,6 +98,8 @@ pub struct MakeReport {
     pub recording_seconds: f64,
     /// Chat messages used (0 = audio only).
     pub chat_messages: usize,
+    /// Clips that got their transcript from the stream transcript.
+    pub transcribed: usize,
 }
 
 /// Detects highlights in the recording in `dir` and cuts them into `dir/clips/`.
@@ -172,11 +179,22 @@ pub fn make_clips(dir: &Path, opts: &ClipOptions) -> Result<MakeReport> {
         std::fs::remove_dir_all(&clips_dir).map_err(|e| Error::io(format!("removing {}", clips_dir.display()), e))?;
     }
     std::fs::rename(&tmp, &clips_dir).map_err(|e| Error::io(format!("creating {}", clips_dir.display()), e))?;
-    Ok(MakeReport {
-        clips: infos.into_iter().map(|(name, i)| (clips_dir.join(name), i)).collect(),
-        recording_seconds: timeline.duration,
-        chat_messages: chat.total_messages,
-    })
+    let mut clips: Vec<(PathBuf, ClipInfo)> = infos.into_iter().map(|(name, i)| (clips_dir.join(name), i)).collect();
+    // A whole-stream transcript gives every clip its transcript and
+    // subtitles for free.
+    let mut transcribed = 0;
+    if let Some(st) = StreamTranscript::load(dir)?.filter(|t| t.timestamps && t.recording_id == timeline.manifest.recording_id) {
+        for (path, info) in &mut clips {
+            match TranscriptionJob::from_stream(path, &st, opts.snap) {
+                Ok(_) => {
+                    *info = ClipInfo::load(path)?;
+                    transcribed += 1;
+                }
+                Err(e) => tracing::warn!(clip = %path.display(), error = %e, "no transcript for this clip"),
+            }
+        }
+    }
+    Ok(MakeReport { clips, recording_seconds: timeline.duration, chat_messages: chat.total_messages, transcribed })
 }
 
 /// Lists the clips of a recording (sorted by index).

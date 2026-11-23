@@ -989,7 +989,7 @@ dependencies = [
  "indicatif",
  "kickcapture-clips",
  "kickcapture-core",
- "kickcapture-transcribe",
+ "kickcapture-openai",
  "kickcapture-youtube",
  "tokio",
  "tokio-util",
@@ -1040,9 +1040,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "kickcapture-transcribe"
+name = "kickcapture-openai"
 version = "0.7.1"
 dependencies = [
+ "bytes",
  "fastrand",
  "reqwest",
  "serde",

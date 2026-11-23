@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use kickcapture_transcribe::{Error, OpenAiClient, Request, wav::encode_mono_pcm16};
+use kickcapture_openai::{Error, OpenAiClient, Request, wav::encode_mono_pcm16};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
@@ -151,7 +151,7 @@ async fn bad_keys_and_bad_requests_are_not_retried() {
     assert!(e.to_string().contains("Invalid file format"), "{e}");
     assert_eq!(mock.lock().unwrap().requests.len(), 2);
 
-    let too_big = vec![0u8; kickcapture_transcribe::MAX_UPLOAD_BYTES + 1];
+    let too_big = vec![0u8; kickcapture_openai::MAX_UPLOAD_BYTES + 1];
     assert!(matches!(c.transcribe(&request("whisper-1", too_big), &cancel).await, Err(Error::Invalid(_))));
     assert_eq!(mock.lock().unwrap().requests.len(), 2, "never sent");
 }

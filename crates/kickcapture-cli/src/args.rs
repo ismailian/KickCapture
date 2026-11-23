@@ -49,7 +49,7 @@ pub enum Command {
     Recover(RecoverArgs),
     /// Find highlight moments in a recording and cut them into clips/.
     Clips(ClipsArgs),
-    /// Transcribe clips with the OpenAI API (transcript, subtitles, sentence-aligned cuts).
+    /// Transcribe clips, or whole streams (--full), with the OpenAI API.
     Transcribe(TranscribeArgs),
     /// Upload a recording or clips you reviewed to YouTube (resumable).
     Publish(PublishArgs),
@@ -233,7 +233,18 @@ pub struct TranscribeArgs {
     #[arg(long)]
     pub no_snap: bool,
 
-    /// Transcribe again clips that already have a transcript.
+    /// Transcribe whole recordings (in chunks, resumable) into
+    /// <recording>/transcript.json instead of their clips. `clips --ai` uses
+    /// it to find moments; clips made afterwards get their subtitles from it.
+    #[arg(long)]
+    pub full: bool,
+
+    /// With --full: chunks sent at the same time (1-8, default 3).
+    #[arg(long, value_name = "N")]
+    pub concurrency: Option<usize>,
+
+    /// Transcribe again (clips that already have a transcript; with --full,
+    /// start the whole stream over).
     #[arg(long)]
     pub force: bool,
 }

@@ -1,6 +1,6 @@
 [package]
-name = "kickcapture-transcribe"
-description = "Speech-to-text for KickCapture clips (OpenAI transcription API)"
+name = "kickcapture-openai"
+description = "OpenAI API client for KickCapture: transcription and structured responses"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,6 +19,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 fastrand.workspace = true
+bytes.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
