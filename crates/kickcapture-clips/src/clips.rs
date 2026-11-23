@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Error, HOP_SECONDS, Result, audio,
     chat::{ChatSignal, chat_signal, is_hype_token, is_meaningful, tokens},
-    detect::{DetectOptions, Moment, detect, score},
+    ai::{AiMoment, combine},
+    detect::{DetectOptions, Moment, Scores, detect, score},
     stream::StreamTranscript,
     timeline::Timeline,
     transcript::{SnapOptions, TranscriptionJob},
@@ -31,6 +32,9 @@ pub struct ClipOptions {
     /// With a whole-stream transcript (with timestamps): move cuts to
     /// sentence boundaries like this. Clips get their transcript either way.
     pub snap: Option<SnapOptions>,
+    /// Moments a language model picked (see [`crate::ai`]); combined with
+    /// the audio and chat signals.
+    pub ai: Option<Vec<AiMoment>>,
 }
 
 /// `clip.json`: what was cut and why.
@@ -67,6 +71,9 @@ pub struct ClipInfo {
     /// `(start, end)` before the cuts were moved to sentence boundaries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<(f64, f64)>,
+    /// What the language model said about this moment, when it picked it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai: Option<AiMoment>,
 }
 
 impl ClipInfo {
@@ -79,6 +86,9 @@ impl ClipInfo {
     /// Short human summary of why this moment was picked.
     pub fn reasons(&self) -> String {
         let mut r = Vec::new();
+        if let Some(a) = &self.ai {
+            r.push(format!("{} {}/10: {}", a.category, a.score, a.title));
+        }
         if self.audio_score >= 1.0 {
             r.push(format!("audio +{:.0} dB", self.loudness_above_baseline_db));
         }
@@ -111,14 +121,19 @@ pub fn make_clips(dir: &Path, opts: &ClipOptions) -> Result<MakeReport> {
             clips_dir.display()
         )));
     }
-    let timeline = Timeline::load(dir)?;
+    let Signals { timeline, scores, chat } = signals(dir, &opts.detect)?;
     if timeline.duration < opts.detect.min_len {
         return Err(Error::Recording("the recording is shorter than one clip".into()));
     }
-    let loudness = audio::loudness(&timeline)?;
-    let chat = chat_signal(dir, &timeline)?;
-    let scores = score(&loudness, Some(&chat), &opts.detect);
-    let moments = detect(&scores, timeline.duration, &opts.detect);
+    let moments: Vec<(Moment, Option<AiMoment>)> = match &opts.ai {
+        Some(ai) => {
+            // More signal candidates: the model's picks displace some.
+            let wide = DetectOptions { max_clips: opts.detect.max_clips * 3, ..opts.detect.clone() };
+            let signal = detect(&scores, timeline.duration, &wide);
+            combine(&scores, signal, ai, timeline.duration, &opts.detect)
+        }
+        None => detect(&scores, timeline.duration, &opts.detect).into_iter().map(|m| (m, None)).collect(),
+    };
     tracing::info!(moments = moments.len(), chat = chat.total_messages, "highlights detected");
 
     // Build the new set next to the old one, then swap.
@@ -130,7 +145,7 @@ pub fn make_clips(dir: &Path, opts: &ClipOptions) -> Result<MakeReport> {
     let mut src =
         std::fs::File::open(&timeline.output).map_err(|e| Error::io(format!("opening {}", timeline.output.display()), e))?;
     let mut infos = Vec::with_capacity(moments.len());
-    for (i, m) in moments.iter().enumerate() {
+    for (i, (m, ai)) in moments.iter().enumerate() {
         let Some(range) = timeline.covering(m.start, m.end) else { continue };
         let spans = &timeline.spans[range];
         let (first, last) = (&spans[0], &spans[spans.len() - 1]);
@@ -166,13 +181,19 @@ pub fn make_clips(dir: &Path, opts: &ClipOptions) -> Result<MakeReport> {
             chat_sample,
             segments: spans.iter().map(|s| s.key).collect(),
             original: None,
+            ai: ai.clone(),
         };
         write_json(&clip_dir.join(CLIP_INFO), &info)?;
         infos.push((name, info));
     }
     let index: Vec<_> = infos
         .iter()
-        .map(|(name, i)| serde_json::json!({"clip": name, "start": i.start, "end": i.end, "score": i.score, "reasons": i.reasons()}))
+        .map(|(name, i)| {
+            serde_json::json!({
+                "clip": name, "start": i.start, "end": i.end, "score": i.score, "reasons": i.reasons(),
+                "title": i.ai.as_ref().map(|a| a.title.clone()), "category": i.ai.as_ref().map(|a| a.category.clone()),
+            })
+        })
         .collect();
     write_json(&tmp.join(INDEX_FILE), &index)?;
     if clips_dir.exists() {
@@ -195,6 +216,24 @@ pub fn make_clips(dir: &Path, opts: &ClipOptions) -> Result<MakeReport> {
         }
     }
     Ok(MakeReport { clips, recording_seconds: timeline.duration, chat_messages: chat.total_messages, transcribed })
+}
+
+/// The recording's timeline and per-half-second signal scores.
+#[derive(Debug)]
+pub struct Signals {
+    pub timeline: Timeline,
+    pub scores: Scores,
+    pub chat: ChatSignal,
+}
+
+/// Loads the recording in `dir` and scores its audio (cached in
+/// `.loudness`) and chat.
+pub fn signals(dir: &Path, opts: &DetectOptions) -> Result<Signals> {
+    let timeline = Timeline::load(dir)?;
+    let loudness = audio::loudness_cached(&timeline, dir)?;
+    let chat = chat_signal(dir, &timeline)?;
+    let scores = score(&loudness, Some(&chat), opts);
+    Ok(Signals { timeline, scores, chat })
 }
 
 /// Lists the clips of a recording (sorted by index).

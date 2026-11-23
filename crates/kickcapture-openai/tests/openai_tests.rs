@@ -155,3 +155,38 @@ async fn bad_keys_and_bad_requests_are_not_retried() {
     assert!(matches!(c.transcribe(&request("whisper-1", too_big), &cancel).await, Err(Error::Invalid(_))));
     assert_eq!(mock.lock().unwrap().requests.len(), 2, "never sent");
 }
+
+#[tokio::test]
+async fn structured_answers_are_requested_strictly_and_retried() {
+    use kickcapture_openai::responses::JsonRequest;
+    let mock = Arc::new(Mutex::new(Mock::default()));
+    let answer = r#"{"model":"gpt-6.2-sol-2026-10-01","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{\"moments\":[]}"}]}],"usage":{"input_tokens":10,"output_tokens":4}}"#;
+    mock.lock().unwrap().replies.extend([(503, "{}"), (200, answer)]);
+    let base = serve(Arc::clone(&mock)).await;
+    let c = OpenAiClient::new("sk-test-key".into(), &base, Duration::from_secs(5)).unwrap();
+    let schema = serde_json::json!({"type":"object","additionalProperties":false,"required":["moments"],"properties":{"moments":{"type":"array","items":{"type":"string"}}}});
+    let req = JsonRequest {
+        model: "gpt-6.2-sol",
+        instructions: "Find moments.",
+        input: "Section 00:00:00 to 00:15:00",
+        schema_name: "clip_moments",
+        schema: &schema,
+        reasoning_effort: Some("medium"),
+        max_output_tokens: 16000,
+    };
+
+    let r = c.respond_json(&req, &CancellationToken::new()).await.unwrap();
+
+    assert_eq!(r.value, serde_json::json!({"moments": []}));
+    assert_eq!(r.usage.input_tokens, 10);
+    let m = mock.lock().unwrap();
+    assert_eq!(m.requests.len(), 2, "503 retried");
+    let (head, body) = &m.requests[1];
+    assert!(head.starts_with("POST /v1/responses "), "{head}");
+    let b: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(b["text"]["format"]["strict"], true);
+    assert_eq!(b["text"]["format"]["name"], "clip_moments");
+    assert_eq!(b["store"], false);
+    assert_eq!(b["reasoning"]["effort"], "medium");
+    assert!(!body.contains("sk-test-key"));
+}

@@ -10,6 +10,7 @@
 //! transcript  clip audio for speech-to-text; transcript.json, clip.srt,
 //!             cuts moved out to sentence boundaries
 //! stream    whole-stream transcription in chunks -> <recording>/transcript.json
+//! ai        language-model moment finding: prompt, schema, answers, combining
 //! ```
 //!
 //! Cuts are lossless: a clip is a run of whole segments copied out of
@@ -19,6 +20,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_debug_implementations, rust_2018_idioms)]
 
+pub mod ai;
 pub mod audio;
 pub mod chat;
 pub mod clips;

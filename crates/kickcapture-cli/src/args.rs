@@ -210,6 +210,25 @@ pub struct ClipsArgs {
     /// How long after a moment chat reacts (stream delay + reading), e.g. `6s`.
     #[arg(long, value_name = "DURATION", default_value = "6s")]
     pub chat_lag: String,
+
+    /// Let a language model pick the moments from the whole-stream transcript
+    /// (made first if missing) plus chat and audio: funny, reactions, hype,
+    /// stories, hot takes, serious talk, ... with titles. Needs OPENAI_API_KEY.
+    #[arg(long)]
+    pub ai: bool,
+
+    /// With --ai: the language model (default: highlights.model).
+    #[arg(long, value_name = "MODEL", requires = "ai")]
+    pub model: Option<String>,
+
+    /// With --ai: the transcription model when the stream still needs a
+    /// transcript (default: transcription.model).
+    #[arg(long, value_name = "MODEL", requires = "ai")]
+    pub transcribe_model: Option<String>,
+
+    /// With --ai: ask the model again instead of reusing its saved answers.
+    #[arg(long, requires = "ai")]
+    pub reanalyze: bool,
 }
 
 #[derive(Debug, Args)]

@@ -67,7 +67,7 @@ fn recording(dir: &Path, skip: &[u64]) -> Vec<u8> {
 }
 
 fn opts() -> ClipOptions {
-    ClipOptions { detect: DetectOptions { min_gap: 15.0, pre: 6.0, post: 4.0, min_len: 6.0, ..DetectOptions::default() }, force: false, snap: None }
+    ClipOptions { detect: DetectOptions { min_gap: 15.0, pre: 6.0, post: 4.0, min_len: 6.0, ..DetectOptions::default() }, force: false, snap: None, ai: None }
 }
 
 fn clip_bytes(dir: &Path) -> Vec<u8> {
@@ -171,7 +171,7 @@ fn a_chat_reaction_finds_a_quiet_moment() {
     lines.push(ChatLine::Status { recv: w + Duration::seconds(61), connected: false, reason: None });
     chat(tmp.path(), &lines);
 
-    let o = ClipOptions { detect: DetectOptions { min_gap: 10.0, chat_lag: 4.0, ..opts().detect }, force: false, snap: None };
+    let o = ClipOptions { detect: DetectOptions { min_gap: 10.0, chat_lag: 4.0, ..opts().detect }, force: false, snap: None, ai: None };
     let report = make_clips(tmp.path(), &o).unwrap();
 
     assert_eq!(report.chat_messages, n);
@@ -194,7 +194,7 @@ fn missing_segments_shift_nothing() {
     assert_eq!(t.stream_time(start_wall() + Duration::seconds(45)), Some(39.0));
     assert_eq!(t.stream_time(start_wall() + Duration::seconds(12)), None, "inside the gap");
 
-    let report = make_clips(tmp.path(), &ClipOptions { detect: opts().detect, force: false, snap: None }).unwrap();
+    let report = make_clips(tmp.path(), &ClipOptions { detect: opts().detect, force: false, snap: None, ai: None }).unwrap();
     let second = &report.clips.last().unwrap().1;
     assert!((37.0..41.0).contains(&second.peak), "{}", second.peak);
     // After the 6 s gap, wall time = stream time + 6 s.
@@ -492,4 +492,37 @@ mod stream_transcription {
         let report = make_clips(tmp.path(), &opts()).unwrap();
         assert_eq!(report.transcribed, 0);
     }
+}
+
+#[test]
+fn model_moments_become_clips_with_their_notes() {
+    use kickcapture_clips::ai::AiMoment;
+    let tmp = tempfile::tempdir().unwrap();
+    recording(tmp.path(), &[]);
+    // A calm moment the signals cannot see (the tone is steady at 30-40 s).
+    let calm = AiMoment {
+        start: 30.0,
+        end: 40.0,
+        peak: 36.0,
+        category: "story".into(),
+        score: 9,
+        title: "The story nobody expected".into(),
+        hook: "Wait for it".into(),
+        summary: "He tells a story.".into(),
+        reason: "Clear payoff.".into(),
+        quote: "and then it happened".into(),
+        sensitive: false,
+        tags: vec!["story".into()],
+        model: "gpt-6.2-sol".into(),
+    };
+    let o = ClipOptions { ai: Some(vec![calm.clone()]), ..opts() };
+    let report = make_clips(tmp.path(), &o).unwrap();
+    let (_, info) = report.clips.iter().find(|(_, i)| i.ai.is_some()).expect("the model's moment is a clip");
+    assert_eq!(info.ai.as_ref().unwrap(), &calm);
+    assert!(info.start <= 30.0 && info.end >= 40.0, "{} - {}", info.start, info.end);
+    assert!(info.reasons().starts_with("story 9/10: The story nobody expected"), "{}", info.reasons());
+    // The loud bursts the model did not pick still come out, ranked lower.
+    assert!(report.clips.iter().any(|(_, i)| i.ai.is_none()));
+    let index = std::fs::read_to_string(tmp.path().join(CLIPS_DIR).join("index.json")).unwrap();
+    assert!(index.contains("The story nobody expected"));
 }

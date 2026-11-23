@@ -991,6 +991,8 @@ dependencies = [
  "kickcapture-core",
  "kickcapture-openai",
  "kickcapture-youtube",
+ "serde",
+ "serde_json",
  "tokio",
  "tokio-util",
  "toml",

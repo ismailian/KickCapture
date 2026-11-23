@@ -110,6 +110,38 @@ pub fn loudness(timeline: &Timeline) -> Result<Vec<f32>> {
         .collect())
 }
 
+const LOUDNESS_CACHE: &str = ".loudness";
+const LOUDNESS_MAGIC: &[u8; 4] = b"KCL1";
+
+/// [`loudness`], cached in `<dir>/.loudness` (keyed by the size of
+/// recording.ts and the timeline length), so the AI analysis and the clip
+/// cutter decode the audio only once.
+pub fn loudness_cached(timeline: &Timeline, dir: &std::path::Path) -> Result<Vec<f32>> {
+    let path = dir.join(LOUDNESS_CACHE);
+    let size = std::fs::metadata(&timeline.output).map(|m| m.len()).unwrap_or(0);
+    let bins = (timeline.duration / HOP_SECONDS).ceil() as usize;
+    if let Ok(b) = std::fs::read(&path)
+        && b.len() == 16 + 4 * bins
+        && &b[..4] == LOUDNESS_MAGIC
+        && b[4..12] == size.to_le_bytes()
+        && b[12..16] == (bins as u32).to_le_bytes()
+    {
+        return Ok(b[16..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect());
+    }
+    let l = loudness(timeline)?;
+    let mut b = Vec::with_capacity(16 + 4 * l.len());
+    b.extend_from_slice(LOUDNESS_MAGIC);
+    b.extend_from_slice(&size.to_le_bytes());
+    b.extend_from_slice(&(l.len() as u32).to_le_bytes());
+    for v in &l {
+        b.extend_from_slice(&v.to_le_bytes());
+    }
+    if let Err(e) = kickcapture_core::util::write_atomic(&path, &b) {
+        tracing::debug!(error = %e, "could not cache loudness");
+    }
+    Ok(l)
+}
+
 /// Mono audio of the segments `spans`: the samples, their rate, and the
 /// stream time of the first sample.
 #[derive(Debug, Clone)]

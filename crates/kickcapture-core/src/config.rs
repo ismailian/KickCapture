@@ -20,6 +20,7 @@ pub struct Settings {
     pub youtube: YoutubeSettings,
     pub openai: OpenAiSettings,
     pub transcription: TranscriptionSettings,
+    pub highlights: HighlightSettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -327,6 +328,39 @@ impl Default for TranscriptionSettings {
     }
 }
 
+/// Finding moments with a language model (`kickcapture clips --ai`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HighlightSettings {
+    /// OpenAI model that reads the transcript (Responses API with
+    /// structured outputs), e.g. `gpt-6.2-sol` (balanced), `gpt-6-luna`
+    /// (cheapest), `gpt-6.2-astra` (best).
+    pub model: String,
+    /// `none`, `low`, `medium`, `high`, ...; empty for models without reasoning.
+    pub reasoning_effort: String,
+    /// Minutes of stream per request (3-60); sections overlap by a minute.
+    pub section_minutes: u64,
+    /// Requests at the same time (1-8).
+    pub concurrency: usize,
+    /// Default number of clips per hour of stream with `--ai`.
+    pub clips_per_hour: f64,
+    /// Output limit per request, reasoning included.
+    pub max_output_tokens: u32,
+}
+
+impl Default for HighlightSettings {
+    fn default() -> Self {
+        Self {
+            model: "gpt-6.2-sol".into(),
+            reasoning_effort: "medium".into(),
+            section_minutes: 15,
+            concurrency: 3,
+            clips_per_hour: 8.0,
+            max_output_tokens: 16_000,
+        }
+    }
+}
+
 /// Upload chunks must be multiples of 256 KiB.
 pub const UPLOAD_CHUNK_ALIGN: u64 = 256 * 1024;
 
@@ -420,6 +454,22 @@ impl Settings {
         }
         if !(1..=8).contains(&t.concurrency) {
             return Err(Error::Config("transcription.concurrency must be 1..=8".into()));
+        }
+        let h = &self.highlights;
+        if h.model.trim().is_empty() {
+            return Err(Error::Config("highlights.model must not be empty".into()));
+        }
+        if !(3..=60).contains(&h.section_minutes) {
+            return Err(Error::Config("highlights.section_minutes must be 3..=60".into()));
+        }
+        if !(1..=8).contains(&h.concurrency) {
+            return Err(Error::Config("highlights.concurrency must be 1..=8".into()));
+        }
+        if !(h.clips_per_hour > 0.0 && h.clips_per_hour <= 60.0) {
+            return Err(Error::Config("highlights.clips_per_hour must be in (0, 60]".into()));
+        }
+        if !(1000..=128_000).contains(&h.max_output_tokens) {
+            return Err(Error::Config("highlights.max_output_tokens must be 1000..=128000".into()));
         }
         match url::Url::parse(&self.openai.api_base) {
             Ok(u) if u.scheme() == "https" || matches!(u.host_str(), Some("127.0.0.1" | "localhost")) => {}
