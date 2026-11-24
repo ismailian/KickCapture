@@ -25,7 +25,6 @@ const ROWS: usize = 2;
 #[derive(Default)]
 pub struct GridUi {
     textures: HashMap<u64, (TextureHandle, u64)>,
-    rates: HashMap<u64, (Instant, u64, f64)>,
 }
 
 impl std::fmt::Debug for GridUi {
@@ -184,16 +183,9 @@ fn cell(app: &mut App, ui: &mut Ui, rect: Rect, c: &CellView) {
         SlotState::Recording | SlotState::Starting => {
             if let Some(live) = &c.live {
                 let m = live.metrics.snapshot();
-                let now = Instant::now();
-                let rate = {
-                    let e = app.grid.rates.entry(c.id).or_insert((now, m.network_bytes, 0.0));
-                    let dt = now.duration_since(e.0).as_secs_f64();
-                    if dt >= 2.0 {
-                        e.2 = (m.network_bytes.saturating_sub(e.1)) as f64 * 8.0 / dt / 1e6;
-                        *e = (now, m.network_bytes, e.2);
-                    }
-                    e.2
-                };
+                // The stream's bitrate: bytes recorded per second of media
+                // (steady, unlike bursty download rates).
+                let rate = if m.recorded_ms > 0 { m.recorded_bytes as f64 * 8.0 / (m.recorded_ms as f64 / 1000.0) / 1e6 } else { 0.0 };
                 let dur = Duration::from_millis(m.recorded_ms);
                 let mut stats = vec![
                     (format_hms(dur), theme::TEXT),

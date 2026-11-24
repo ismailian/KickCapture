@@ -135,8 +135,6 @@ pub struct Watcher {
     pub channel: String,
     pub cancel: CancellationToken,
     pub phase: Arc<Mutex<WatchView>>,
-    pub request: RecordRequest,
-    pub interval: Duration,
 }
 
 /// The watch loop's phase, for the UI.
@@ -292,8 +290,6 @@ impl Engine {
             channel: channel.clone(),
             cancel: cancel.clone(),
             phase: Arc::clone(&phase),
-            request: req.clone(),
-            interval,
         });
         set_watch_flag(self, &channel, true);
         self.feed(FeedKind::Info, &channel, "watching: records every broadcast");

@@ -129,8 +129,9 @@ fn clip_list(app: &mut App, ui: &mut Ui, entry: &crate::engine::LibraryEntry) {
             });
         });
         ui.label(RichText::new(crate::engine::jobs::short_name(&entry.dir)).font(theme::font(12.5, Weight::SemiBold)).color(theme::TEXT_2));
-        ui.horizontal(|ui| {
-            for (f, label) in [(ShowFilter::All, "All"), (ShowFilter::Pending, "Pending"), (ShowFilter::Keep, "Keep"), (ShowFilter::Discard, "Discard")] {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(px(6.0), px(6.0));
+            for (f, label) in [(ShowFilter::All, "all"), (ShowFilter::Pending, "pending"), (ShowFilter::Keep, "keep"), (ShowFilter::Discard, "discard")] {
                 if theme::chip(ui, label, app.studio.show == f).clicked() {
                     app.studio.show = f;
                 }
@@ -154,7 +155,7 @@ fn clip_list(app: &mut App, ui: &mut Ui, entry: &crate::engine::LibraryEntry) {
                 p.text(Pos2::new(x, rect.top() + px(8.0)), egui::Align2::LEFT_TOP, format!("#{:02}", c.info.index), theme::mono_bold(11.5), theme::TEXT_2);
                 p.text(Pos2::new(x + px(38.0), rect.top() + px(8.0)), egui::Align2::LEFT_TOP, format!("{} · {:.0}s", format_hms(secs_f64(c.info.start)), c.info.duration), theme::mono(11.0), theme::MUTED);
                 let badge = c.info.ai.as_ref().map(|a| (format!("{} {}/10", a.category, a.score), theme::AMBER)).unwrap_or_else(|| (format!("score {:.1}", c.info.score), theme::LABEL));
-                p.text(Pos2::new(rect.right() - px(8.0), rect.top() + px(8.0)), egui::Align2::RIGHT_TOP, badge.0, theme::mono(10.5), badge.1);
+                p.text(Pos2::new(rect.right() - px(10.0), rect.top() + px(44.0)), egui::Align2::RIGHT_TOP, badge.0, theme::mono(10.0), badge.1);
                 let title = c.review.title.clone().or_else(|| c.info.ai.as_ref().map(|a| a.title.clone())).unwrap_or_else(|| c.info.reasons());
                 let g = p.layout(title, theme::font(12.5, Weight::SemiBold), theme::TEXT, rect.width() - px(22.0));
                 let first: String = g.rows.first().map(|r| r.text()).unwrap_or_default();

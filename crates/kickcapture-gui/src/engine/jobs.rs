@@ -239,7 +239,7 @@ impl Engine {
                 j.progress = None;
             }
             e.feed(feed.0, &title, feed.1);
-            if target.as_os_str().len() > 0 {
+            if !target.as_os_str().is_empty() {
                 e.refresh_entry(library_dir(&target));
             }
         });

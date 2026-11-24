@@ -150,7 +150,8 @@ fn readable(text: &str) -> String {
                 rest = &after[j + 1..];
             }
             None => {
-                rest = after;
+                // Not an emote after all: keep the text as it was.
+                rest = &rest[i..];
                 break;
             }
         }
@@ -166,7 +167,7 @@ mod tests {
     #[test]
     fn emotes_become_names() {
         assert_eq!(readable("lol [emote:37226:KEKW] [emote:1:LULW]\n"), "lol KEKW LULW ");
-        assert_eq!(readable("[emote:broken"), "");
+        assert_eq!(readable("[emote:broken"), "[emote:broken");
         assert_eq!(readable("plain"), "plain");
     }
 }

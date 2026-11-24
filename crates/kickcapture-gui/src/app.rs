@@ -1,15 +1,17 @@
-//! The app: five panels like a control center.
+//! The app window, laid out like SecureWire:
 //!
 //! ```text
-//! +--------------------------------------------------------------+
-//! | KICKCAPTURE / CONTROL CENTER        clock · status pills      |
-//! +-----------+----------------------------------+---------------+
-//! | CHANNELS  |  RECORDINGS | STUDIO | SETTINGS  |  LIBRARY      |
-//! | add, list |  3 x 2 grid of recordings        |  recordings,  |
-//! | WATCHING  |  (or the clip studio / settings) |  PIPELINE     |
-//! |           +----------------------------------+               |
-//! |           |  FEED · LOGS · JOBS              |               |
-//! +-----------+----------------------------------+---------------+
+//! +--------------------------------------------------------------------------+
+//! | (o) KickCapture   [Recordings] [Studio]                          (gear)  |  title bar
+//! +-------------+--------------------------------------------+---------------+
+//! | CHANNELS    | [tab] Recordings · 2/6                      | LIBRARY       |
+//! | > Live      |   3 x 2 grid of recordings                  | > Recordings  |
+//! | > Offline   |   (or the clip studio)                      | > Recording   |
+//! | > Watching  +----------------------------------+----------+ > Pipeline    |
+//! |             | FEED  LOGS  JOBS                 | CHAT     |               |
+//! +-------------+----------------------------------+----------+---------------+
+//! | status bar: recording · watching · jobs · OpenAI · YouTube · UTC          |
+//! +--------------------------------------------------------------------------+
 //! ```
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -29,7 +31,6 @@ use crate::{
 pub enum Page {
     Grid,
     Studio,
-    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,12 +45,11 @@ pub enum BottomTab {
 #[serde(default)]
 pub struct Prefs {
     pub previews: bool,
-    pub bottom_tab_logs: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { previews: true, bottom_tab_logs: false }
+        Self { previews: true }
     }
 }
 
@@ -102,11 +102,6 @@ impl App {
         })
     }
 
-    /// The audio output, opened on first use.
-    pub fn audio(&mut self) -> Option<&AudioOut> {
-        self.audio.get_or_insert_with(AudioOut::open).as_ref()
-    }
-
     pub fn notify(&mut self, msg: impl Into<String>, error: bool) {
         self.toast = Some((msg.into(), error, std::time::Instant::now()));
     }
@@ -117,6 +112,10 @@ impl App {
         self.studio.open(dir);
         self.page = Page::Studio;
     }
+
+    pub fn open_settings(&mut self) {
+        self.settings.open(&self.engine);
+    }
 }
 
 impl eframe::App for App {
@@ -124,60 +123,62 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.placement.update(&ctx);
 
-        egui::Panel::top("topbar")
-            .exact_size(px(52.0))
-            .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(Margin::symmetric(16, 0)).stroke(Stroke::new(1.0, theme::LINE)))
+        egui::Panel::top("titlebar")
+            .exact_size(px(46.0))
+            .frame(egui::Frame::new().fill(theme::BAR).inner_margin(Margin::ZERO).stroke(Stroke::new(1.0, theme::LINE)))
             .show(ui, |ui| ui::topbar::show(self, ui));
+
+        egui::Panel::bottom("statusbar")
+            .exact_size(px(28.0))
+            .frame(egui::Frame::new().fill(theme::BAR).inner_margin(Margin::ZERO).stroke(Stroke::new(1.0, theme::LINE)))
+            .show(ui, |ui| ui::statusbar::show(self, ui));
 
         egui::Panel::left("channels")
             .resizable(true)
-            .default_size(px(300.0))
-            .size_range(px(240.0)..=px(420.0))
-            .frame(theme::side_frame())
+            .default_size(px(330.0))
+            .size_range(px(260.0)..=px(460.0))
+            .frame(theme::pane_frame(theme::PANEL))
             .show(ui, |ui| ui::channels::show(self, ui));
 
         egui::Panel::right("library")
             .resizable(true)
-            .default_size(px(330.0))
-            .size_range(px(270.0)..=px(480.0))
-            .frame(theme::side_frame())
+            .default_size(px(400.0))
+            .size_range(px(300.0)..=px(560.0))
+            .frame(theme::pane_frame(theme::PANEL_2))
             .show(ui, |ui| ui::library::show(self, ui));
 
-        egui::Panel::bottom("bottom")
+        egui::Panel::bottom("bottom-pane")
             .resizable(true)
-            .default_size(px(260.0))
-            .size_range(px(120.0)..=px(560.0))
-            .frame(egui::Frame::new().fill(theme::FEED).inner_margin(Margin::symmetric(16, 8)).stroke(Stroke::new(1.0, theme::LINE)))
+            .default_size(px(250.0))
+            .size_range(px(150.0)..=px(620.0))
+            .frame(theme::pane_frame(theme::PANEL))
             .show(ui, |ui| {
-                // The chat pane shares the bottom panel, on the right.
+                // The chat pane shares the bottom area, on the right.
                 egui::Panel::right("chat-pane")
                     .resizable(true)
-                    .default_size(px(460.0))
-                    .size_range(px(280.0)..=px(900.0))
-                    .frame(egui::Frame::new().fill(theme::FEED).inner_margin(Margin { left: 12, right: 0, top: 0, bottom: 0 }).stroke(Stroke::new(1.0, theme::LINE)))
+                    .default_size(px(520.0))
+                    .size_range(px(300.0)..=px(1000.0))
+                    .frame(theme::pane_frame(theme::PANEL))
                     .show(ui, |ui| ui::chat::show(self, ui));
                 ui::bottom::show(self, ui);
             });
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let rect = ui.max_rect();
-            theme::paint_stage_grid(ui.painter(), rect);
-            egui::Frame::new().inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
-                ui::center_header(self, ui);
-                ui.add_space(px(8.0));
-                match self.page {
-                    Page::Grid => ui::grid::show(self, ui),
-                    Page::Studio => ui::studio::show(self, ui),
-                    Page::Settings => ui::settings::show(self, ui),
-                }
+            theme::paint_stage(ui.painter(), rect);
+            ui::center_header(self, ui);
+            egui::Frame::new().inner_margin(Margin::same(px(12.0) as i8)).show(ui, |ui| match self.page {
+                Page::Grid => ui::grid::show(self, ui),
+                Page::Studio => ui::studio::show(self, ui),
             });
         });
 
         ui::dialogs::show(self, &ctx);
+        ui::settings::show_dialog(self, &ctx);
         self.show_toast(&ctx);
 
         // Calm repaint: clocks and counters tick once a second; previews,
-        // the player and jobs ask for more themselves.
+        // the player, chat and jobs ask for more themselves.
         ctx.request_repaint_after(Duration::from_millis(if self.engine.active_slots() > 0 { 500 } else { 1000 }));
     }
 
@@ -202,22 +203,22 @@ impl eframe::App for App {
 impl App {
     fn show_toast(&mut self, ctx: &egui::Context) {
         let Some((msg, error, at)) = self.toast.clone() else { return };
-        if at.elapsed() > Duration::from_secs(5) {
+        if at.elapsed() > Duration::from_secs(4) {
             self.toast = None;
             return;
         }
         egui::Area::new(egui::Id::unique("toast"))
-            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -24.0))
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -px(44.0)))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 let color = if error { theme::RED } else { theme::CYAN };
                 egui::Frame::new()
                     .fill(theme::ELEV)
                     .stroke(Stroke::new(1.0, color.gamma_multiply(0.7)))
-                    .corner_radius(8)
-                    .inner_margin(Margin::symmetric(16, 10))
+                    .corner_radius(6)
+                    .inner_margin(Margin::symmetric(14, 8))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(&msg).font(theme::font(13.0, Weight::Medium)).color(if error { theme::RED_TEXT } else { theme::TEXT }));
+                        ui.label(RichText::new(&msg).font(theme::font(13.5, Weight::Medium)).color(if error { theme::RED_TEXT } else { theme::TEXT }));
                     });
             });
         ctx.request_repaint_after(Duration::from_millis(500));

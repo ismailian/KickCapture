@@ -124,7 +124,7 @@ impl Engine {
                 (Some(f), Some(i)) => l.entries[i] = f,
                 (Some(f), None) => {
                     l.entries.push(f);
-                    l.entries.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+                    l.entries.sort_by_key(|e| std::cmp::Reverse(e.started_at));
                 }
                 (None, Some(i)) => {
                     l.entries.remove(i);
@@ -153,7 +153,7 @@ fn scan(root: &Path) -> Result<Vec<LibraryEntry>, String> {
             }
         }
     }
-    out.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+    out.sort_by_key(|e| std::cmp::Reverse(e.started_at));
     Ok(out)
 }
 

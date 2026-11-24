@@ -36,7 +36,7 @@ use eframe::egui;
 use kickcapture_core::{config::Settings, http::HttpClient};
 
 pub use channels::{ChannelEntry, ChannelStatus};
-pub use jobs::{Job, JobKind, JobState};
+pub use jobs::{Job, JobState};
 pub use library::{LibraryEntry, LibraryState};
 pub use slots::{Slot, SlotSource, SlotState};
 
@@ -203,8 +203,20 @@ impl Engine {
 
     /// The recordings folder (absolute).
     pub fn output_dir(&self) -> PathBuf {
-        let d = self.settings().general.output_directory.clone();
-        if d.is_absolute() { d } else { std::env::current_dir().map(|c| c.join(&d)).unwrap_or(d) }
+        self.output_dir_for(&self.settings().general.output_directory.to_string_lossy())
+    }
+
+    /// Where a configured recordings folder points. A relative path is
+    /// inside `Videos/KickCapture` (never next to the executable or the
+    /// working directory, which differ between launches).
+    pub fn output_dir_for(&self, configured: &str) -> PathBuf {
+        let d = PathBuf::from(configured.trim());
+        if d.is_absolute() {
+            return d;
+        }
+        let base = dirs::video_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from(".")).join("KickCapture");
+        let rel: PathBuf = d.components().filter(|c| !matches!(c, std::path::Component::CurDir)).collect();
+        if rel.as_os_str().is_empty() { base } else { base.join(rel) }
     }
 
     /// Opens a folder or file with the system (Explorer, Finder, ...).

@@ -1,15 +1,15 @@
-//! The CHAT pane: live chat from every live channel, one line per message:
+//! The CHAT pane: live chat from every live channel, one row per message:
 //! `[channel] [user] [content]`.
 
-use eframe::egui::{self, Color32, RichText, Ui};
+use eframe::egui::{self, Align, Color32, Layout, RichText, Ui};
 
 use crate::{
     app::App,
     engine::{chat::ChatMessage, lock},
-    theme::{self, Weight, px},
+    theme::{self, Icon, Weight, px},
 };
 
-/// Lines drawn at most (the buffer keeps more).
+/// Rows drawn at most (the buffer keeps more).
 const SHOWN: usize = 400;
 
 #[derive(Debug, Default)]
@@ -22,50 +22,66 @@ pub struct ChatUi {
     frozen: Vec<ChatMessage>,
 }
 
-/// A steady colour per user name.
-fn user_color(name: &str) -> Color32 {
-    const PALETTE: [Color32; 7] = [theme::CYAN_LIT, theme::AMBER, theme::GREEN, theme::PURPLE, theme::RED_TEXT, theme::TEXT, Color32::from_rgb(0x7F, 0xB8, 0xFF)];
+const PALETTE: [Color32; 7] = [theme::CYAN_LIT, theme::AMBER, theme::GREEN, theme::PURPLE, theme::RED_TEXT, theme::BLUE, theme::TEXT];
+
+/// A steady colour per name.
+fn color_of(name: &str) -> Color32 {
     let h = name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
     PALETTE[(h as usize) % PALETTE.len()]
 }
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let enabled = app.engine.chat_enabled.load(std::sync::atomic::Ordering::Relaxed);
-    let (following, connected, total) = {
+    let (following, connected) = {
         let st = lock(&app.engine.chat);
-        (st.following(), st.connected.len(), st.total)
+        (st.following(), st.connected.len())
     };
-    ui.horizontal(|ui| {
-        theme::section_label(ui, "Chat");
-        theme::tag(ui, &format!("{connected}/{} live", following.len()), if connected > 0 { theme::CYAN } else { theme::DIM });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let label = if enabled { "Stop" } else { "Follow" };
-            if theme::ghost_button(ui, label).on_hover_text("Follow the chat of every live channel in the list").clicked() {
+    // The same tab strip as the pane next to it, so both line up.
+    theme::strip(ui, |ui| {
+        let badge = Some((format!("{connected} live"), if connected > 0 { theme::CYAN } else { theme::MUTED }));
+        theme::tabs(ui, &[theme::Tab { icon: Some(Icon::Chat), label: "Chat", badge }], 0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_space(px(10.0));
+            if theme::small_button(ui, if enabled { "Stop" } else { "Follow" }).on_hover_text("Follow the chat of every live channel in the list").clicked() {
                 app.engine.set_chat_enabled(!enabled);
             }
-            let pause = if app.chat.paused { "Resume" } else { "Pause" };
-            if theme::ghost_button(ui, pause).on_hover_text("Freeze the view; messages keep arriving").clicked() {
+            if theme::small_button(ui, if app.chat.paused { "Resume" } else { "Pause" }).on_hover_text("Freeze the view; messages keep arriving").clicked() {
                 app.chat.paused = !app.chat.paused;
                 app.chat.frozen.clear();
             }
-            if theme::ghost_button(ui, "Clear").clicked() {
+            if theme::small_button(ui, "Clear").clicked() {
                 app.engine.clear_chat();
                 app.chat.frozen.clear();
             }
         });
     });
-    ui.horizontal_wrapped(|ui| {
-        if theme::chip(ui, "All", app.chat.channel.is_none()).clicked() {
-            app.chat.channel = None;
-        }
-        for c in &following {
-            if theme::chip(ui, c, app.chat.channel.as_deref() == Some(c.as_str())).clicked() {
-                app.chat.channel = Some(c.clone());
+    // Channel picker (one chip, any number of channels) and the filter,
+    // on the same row as the chips of the pane next to it.
+    super::bottom::chips_row(ui, |ui| {
+        let label = match &app.chat.channel {
+            Some(c) => format!("{c} \u{25BE}"),
+            None => format!("all channels \u{00B7} {} \u{25BE}", following.len()),
+        };
+        let dot = app.chat.channel.as_deref().map(color_of);
+        let resp = theme::chip_dot(ui, &label, app.chat.channel.is_some(), dot, None).on_hover_text("Show one channel");
+        egui::Popup::menu(&resp).show(|ui| {
+            ui.set_min_width(px(180.0));
+            if ui.selectable_label(app.chat.channel.is_none(), "all channels").clicked() {
+                app.chat.channel = None;
+                ui.close();
             }
-        }
-        ui.add(egui::TextEdit::singleline(&mut app.chat.filter).hint_text("filter").desired_width(px(120.0)).font(theme::mono(11.5)));
+            for c in &following {
+                let text = RichText::new(c).font(theme::mono(12.5)).color(color_of(c));
+                if ui.selectable_label(app.chat.channel.as_deref() == Some(c.as_str()), text).clicked() {
+                    app.chat.channel = Some(c.clone());
+                    ui.close();
+                }
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add(egui::TextEdit::singleline(&mut app.chat.filter).hint_text("filter user or text").desired_width(px(170.0)).font(theme::mono(12.5)));
+        });
     });
-    ui.add_space(px(2.0));
 
     let filter = app.chat.filter.to_lowercase();
     let wanted = |m: &&ChatMessage| {
@@ -91,21 +107,20 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             } else if following.is_empty() {
                 "No channel is live. Chats appear here as channels go live."
             } else {
-                "Waiting for messages..."
+                "Waiting for messages…"
             };
-            ui.label(RichText::new(msg).color(theme::DIM));
+            theme::note_row(ui, msg);
         }
-        let ch_w = px(84.0);
-        let user_w = px(112.0);
+        let ch_w = px(92.0);
+        let user_w = px(120.0);
         for m in &lines {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = px(8.0);
-                ui.add_sized([ch_w, px(16.0)], egui::Label::new(theme::m(m.channel.clone(), 11.0, theme::CYAN_DIM)).truncate())
-                    .on_hover_text(format!("{} · {}", m.channel, m.at.format("%H:%M:%S")));
-                ui.add_sized([user_w, px(16.0)], egui::Label::new(RichText::new(&m.user).font(theme::font(12.0, Weight::Bold)).color(user_color(&m.user))).truncate());
-                ui.add(egui::Label::new(RichText::new(&m.text).font(theme::font(12.0, Weight::Regular)).color(theme::TEXT_2)).wrap());
+            theme::row(ui, px(22.0), |ui| {
+                ui.spacing_mut().item_spacing.x = px(12.0);
+                theme::cell(ui, ch_w, theme::m(m.channel.clone(), 12.5, color_of(&m.channel))).on_hover_text(format!("{} · {}", m.channel, m.at.format("%H:%M:%S")));
+                theme::cell(ui, user_w, RichText::new(&m.user).font(theme::font(13.0, Weight::SemiBold)).color(color_of(&m.user)));
+                ui.add(egui::Label::new(RichText::new(&m.text).font(theme::font(13.0, Weight::Regular)).color(theme::TEXT_2)).truncate())
+                    .on_hover_text(&m.text);
             });
         }
     });
-    let _ = total;
 }

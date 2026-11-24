@@ -151,6 +151,18 @@ fn modal_frame() -> egui::Frame {
     egui::Frame::new().fill(theme::ELEV).stroke(Stroke::new(1.0, theme::LINE_3)).corner_radius(10).inner_margin(Margin::same(20))
 }
 
+/// The button row at the bottom of a dialog: right-aligned, the first
+/// button added (the main action) on the far right, like Settings.
+fn footer(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.add_space(px(6.0));
+    theme::row(ui, px(34.0), |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = px(8.0);
+            add(ui);
+        });
+    });
+}
+
 fn field(ui: &mut Ui, label: &str, hint: &str, value: &mut String, help: &str) {
     ui.label(RichText::new(label).font(theme::font(12.0, Weight::SemiBold)).color(theme::TEXT_2));
     ui.add(egui::TextEdit::singleline(value).hint_text(hint).font(theme::mono(12.5)).desired_width(f32::INFINITY));
@@ -218,7 +230,7 @@ fn record_dialog(app: &mut App, ctx: &egui::Context) {
             ui.label(RichText::new(e).color(theme::RED_TEXT));
         }
         ui.add_space(px(10.0));
-        ui.horizontal(|ui| {
+        footer(ui, |ui| {
             if theme::primary_button(ui, if d.watch { "Start watching" } else { "Start recording" }, true).clicked() {
                 submit = true;
             }
@@ -309,7 +321,7 @@ fn clip_dialog(app: &mut App, ctx: &egui::Context) {
         }
         field(ui, "At most (clips)", "default: about 8 per hour", &mut d.max, "");
         ui.add_space(px(8.0));
-        ui.horizontal(|ui| {
+        footer(ui, |ui| {
             let ok = (!d.has_clips || d.replace) && (!d.ai || has_key);
             if theme::primary_button(ui, "Start", ok).clicked() {
                 start = true;
@@ -318,7 +330,7 @@ fn clip_dialog(app: &mut App, ctx: &egui::Context) {
                 close = true;
             }
             if d.has_clips && !d.replace {
-                ui.label(RichText::new("This recording has clips: tick Replace to make new ones.").font(theme::font(11.5, Weight::Regular)).color(theme::MUTED));
+                ui.add(egui::Label::new(RichText::new("Tick Replace to make new clips.").font(theme::font(12.0, Weight::Regular)).color(theme::MUTED)).truncate());
             }
         });
     });
@@ -353,7 +365,7 @@ fn recover_dialog(app: &mut App, ctx: &egui::Context) {
         ui.label(RichText::new(crate::engine::jobs::short_name(&dir)).font(theme::font(18.0, Weight::Bold)));
         ui.label(RichText::new("Repairs the recording from its journal (checksums, leftovers), then resumes it if the stream is still live, or assembles what was captured.").color(theme::MUTED));
         ui.add_space(px(10.0));
-        ui.horizontal(|ui| {
+        footer(ui, |ui| {
             if theme::primary_button(ui, "Recover and resume", true).clicked() {
                 app.engine.recover_job(&dir, false);
                 app.bottom = BottomTab::Jobs;
@@ -410,7 +422,7 @@ fn render_dialog(app: &mut App, ctx: &egui::Context) {
             ui.label(RichText::new(e).color(theme::RED_TEXT));
         }
         ui.add_space(px(8.0));
-        ui.horizontal(|ui| {
+        footer(ui, |ui| {
             if theme::primary_button(ui, "Render", true).clicked() {
                 start = true;
             }
@@ -481,7 +493,7 @@ fn publish_dialog(app: &mut App, ctx: &egui::Context) {
         if !yt.signed_in {
             ui.label(RichText::new(if yt.client { "Sign in to YouTube first (Settings)." } else { "Set up a YouTube OAuth client in Settings first." }).color(theme::AMBER));
         }
-        ui.horizontal(|ui| {
+        footer(ui, |ui| {
             if theme::primary_button(ui, "Publish", yt.signed_in).clicked() {
                 app.engine.publish_job(&d.clip, PublishRequest { privacy: d.privacy, file: d.file.clone() });
                 app.bottom = BottomTab::Jobs;
