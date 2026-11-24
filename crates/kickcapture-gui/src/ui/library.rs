@@ -113,6 +113,7 @@ fn row(app: &mut App, ui: &mut Ui, e: &LibraryEntry) {
     }
     let dir = e.dir.clone();
     let clippable = e.clippable();
+    let has_transcript = e.has_transcript;
     resp.context_menu(|ui| {
         if ui.add_enabled(clippable, egui::Button::new("Clip it…")).clicked() {
             app.dialogs.open_clip(&dir);
@@ -122,15 +123,19 @@ fn row(app: &mut App, ui: &mut Ui, e: &LibraryEntry) {
             app.open_studio(dir.clone());
             ui.close();
         }
+        if ui.add_enabled(has_transcript, egui::Button::new("Show transcript")).on_disabled_hover_text("No transcript yet: Clip it with AI makes one").clicked() {
+            app.dialogs.open_transcript(&dir);
+            ui.close();
+        }
         ui.separator();
         if ui.button("Inspect").clicked() {
             app.engine.inspect_job(&dir);
-            app.bottom = BottomTab::Jobs;
+            app.bottom = BottomTab::Logs;
             ui.close();
         }
         if ui.button("Verify checksums").clicked() {
             app.engine.verify_job(&dir);
-            app.bottom = BottomTab::Jobs;
+            app.bottom = BottomTab::Logs;
             ui.close();
         }
         if ui.button("Recover…").clicked() {
@@ -232,11 +237,11 @@ fn detail(app: &mut App, ui: &mut Ui, e: &LibraryEntry) {
         theme::row(ui, px(34.0), |ui| {
             if theme::ghost_button(ui, "Inspect").clicked() {
                 app.engine.inspect_job(&e.dir);
-                app.bottom = BottomTab::Jobs;
+                app.bottom = BottomTab::Logs;
             }
             if theme::ghost_button(ui, "Verify").clicked() {
                 app.engine.verify_job(&e.dir);
-                app.bottom = BottomTab::Jobs;
+                app.bottom = BottomTab::Logs;
             }
             if !e.needs_recovery() && theme::ghost_button(ui, "Recover").clicked() {
                 app.dialogs.open_recover(&e.dir);

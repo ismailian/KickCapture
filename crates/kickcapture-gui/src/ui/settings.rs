@@ -215,7 +215,7 @@ pub fn show_dialog(app: &mut App, ctx: &egui::Context) {
     }
     if sign_in {
         app.engine.youtube_sign_in();
-        app.bottom = crate::app::BottomTab::Jobs;
+        app.bottom = crate::app::BottomTab::Logs;
     }
     if sign_out {
         app.engine.youtube_sign_out();

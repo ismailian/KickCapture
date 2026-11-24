@@ -40,6 +40,37 @@ pub enum ShowFilter {
     Discard,
 }
 
+impl ShowFilter {
+    const ALL: [Self; 4] = [Self::All, Self::Pending, Self::Keep, Self::Discard];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Pending => "pending",
+            Self::Keep => "keep",
+            Self::Discard => "discard",
+        }
+    }
+
+    fn color(self) -> Option<Color32> {
+        match self {
+            Self::All => None,
+            Self::Pending => Some(decision_color(Decision::Pending)),
+            Self::Keep => Some(decision_color(Decision::Keep)),
+            Self::Discard => Some(decision_color(Decision::Discard)),
+        }
+    }
+
+    fn matches(self, d: Decision) -> bool {
+        match self {
+            Self::All => true,
+            Self::Pending => d == Decision::Pending,
+            Self::Keep => d == Decision::Keep,
+            Self::Discard => d == Decision::Discard,
+        }
+    }
+}
+
 impl std::fmt::Debug for StudioUi {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StudioUi").field("recording", &self.recording).field("clip", &self.clip).finish()
@@ -128,24 +159,31 @@ fn clip_list(app: &mut App, ui: &mut Ui, entry: &crate::engine::LibraryEntry) {
                 ui.label(theme::m(format!("{} kept / {}", entry.kept(), entry.clips.len()), 11.0, theme::MUTED));
             });
         });
-        ui.label(RichText::new(crate::engine::jobs::short_name(&entry.dir)).font(theme::font(12.5, Weight::SemiBold)).color(theme::TEXT_2));
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(px(6.0), px(6.0));
-            for (f, label) in [(ShowFilter::All, "all"), (ShowFilter::Pending, "pending"), (ShowFilter::Keep, "keep"), (ShowFilter::Discard, "discard")] {
-                if theme::chip(ui, label, app.studio.show == f).clicked() {
-                    app.studio.show = f;
-                }
-            }
+        // Recording name, and the filter as one dropdown on the same row.
+        ui.horizontal(|ui| {
+            let count = |f: ShowFilter| entry.clips.iter().filter(|c| f.matches(c.review.decision)).count();
+            let cur = app.studio.show;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let resp = theme::chip_dot(ui, &format!("{} \u{00B7} {} \u{25BE}", cur.label(), count(cur)), cur != ShowFilter::All, cur.color(), None)
+                    .on_hover_text("Show clips by decision");
+                egui::Popup::menu(&resp).show(|ui| {
+                    for f in ShowFilter::ALL {
+                        let text = RichText::new(format!("{}  {}", f.label(), count(f))).font(theme::mono(12.5));
+                        if ui.selectable_label(app.studio.show == f, text).clicked() {
+                            app.studio.show = f;
+                            ui.close();
+                        }
+                    }
+                });
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(crate::engine::jobs::short_name(&entry.dir)).font(theme::font(12.5, Weight::SemiBold)).color(theme::TEXT_2)).truncate());
+                });
+            });
         });
         ui.add_space(px(4.0));
         let show = app.studio.show;
         egui::ScrollArea::vertical().id_salt("clip-list").auto_shrink([false, false]).show(ui, |ui| {
-            for c in entry.clips.iter().filter(|c| match show {
-                ShowFilter::All => true,
-                ShowFilter::Pending => c.review.decision == Decision::Pending,
-                ShowFilter::Keep => c.review.decision == Decision::Keep,
-                ShowFilter::Discard => c.review.decision == Decision::Discard,
-            }) {
+            for c in entry.clips.iter().filter(|c| show.matches(c.review.decision)) {
                 let selected = app.studio.clip.as_ref() == Some(&c.dir);
                 let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), px(62.0)), Sense::click());
                 let p = ui.painter_at(rect);
@@ -390,14 +428,6 @@ fn side(app: &mut App, ui: &mut Ui, c: &ClipEntry) {
             ui.label(theme::m(format!("chat: {}", c.info.chat_top.join(", ")), 11.5, theme::MUTED));
         }
     });
-    if let Some(t) = &c.transcript {
-        ui.add_space(px(8.0));
-        theme::card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            theme::section_label(ui, "Transcript");
-            ui.label(RichText::new(t).color(theme::TEXT_2));
-        });
-    }
     ui.add_space(px(8.0));
     if theme::icon_text_button(ui, Icon::Folder, "Open the clip folder", theme::TEXT_2).clicked() {
         app.engine.open_path(&c.dir);

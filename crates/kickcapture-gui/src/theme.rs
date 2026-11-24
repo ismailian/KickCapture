@@ -249,11 +249,22 @@ pub fn hairline(ui: &mut Ui) {
 /// A pane's title row (`SYSTEM`, `WATCH`): small upper-case title, actions
 /// on the right, a hairline below.
 pub fn pane_header(ui: &mut Ui, title: &str, right: impl FnOnce(&mut Ui)) {
-    row(ui, px(40.0), |ui| {
+    let (resp, _) = row(ui, header_h(), |ui| {
         ui.label(RichText::new(title.to_uppercase()).font(font(12.5, Weight::Medium)).color(MUTED));
         ui.with_layout(Layout::right_to_left(Align::Center), right);
     });
-    hairline(ui);
+    header_line(ui.painter(), resp.rect);
+}
+
+/// Height of every top header (side panes and the stream area), line
+/// included, so their bottom lines meet.
+pub fn header_h() -> f32 {
+    px(40.0)
+}
+
+/// The 1 px line along the inside bottom of a header or tab strip.
+pub fn header_line(painter: &egui::Painter, rect: Rect) {
+    painter.rect_filled(Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 1.0), rect.max), CornerRadius::ZERO, LINE);
 }
 
 /// A collapsible group (`Host`, `CPU`, `Services`): chevron, icon, title and
@@ -345,7 +356,10 @@ pub struct Tab<'a> {
 /// and underlined. Returns the clicked index.
 pub fn tabs(ui: &mut Ui, items: &[Tab<'_>], selected: usize) -> Option<usize> {
     let mut clicked = None;
-    ui.horizontal(|ui| {
+    // Span the strip's full height from its top (`ui.horizontal` would centre
+    // a short row and push the tabs and their underline below the strip).
+    let full = ui.available_rect_before_wrap();
+    ui.scope_builder(UiBuilder::new().max_rect(full).layout(Layout::left_to_right(Align::Min)), |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         for (i, t) in items.iter().enumerate() {
             let on = i == selected;
@@ -355,7 +369,7 @@ pub fn tabs(ui: &mut Ui, items: &[Tab<'_>], selected: usize) -> Option<usize> {
             let icon_w = if t.icon.is_some() { px(20.0) } else { 0.0 };
             let badge_w = badge.as_ref().map_or(0.0, |(g, _)| g.size().x + px(12.0));
             let w = px(14.0) + icon_w + galley.size().x + badge_w + px(14.0);
-            let h = ui.available_height().max(px(36.0));
+            let h = ui.available_height();
             let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
             let p = ui.painter();
             if resp.hovered() && !on {
@@ -456,7 +470,7 @@ pub fn small_button(ui: &mut Ui, text: &str) -> Response {
 /// `add` fills it left to right.
 pub fn strip(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), px(38.0)), Sense::hover());
-    ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, LINE));
+    header_line(ui.painter(), rect);
     let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(px(4.0), 0.0))).layout(Layout::left_to_right(Align::Center)));
     add(&mut child);
 }
@@ -513,15 +527,6 @@ pub fn dot(painter: &egui::Painter, center: Pos2, color: Color32, r: f32) {
     painter.circle_filled(center, (r * SCALE).max(2.0), color);
 }
 
-/// A thin bar (`RAM ████░░ 65%`).
-pub fn meter(ui: &mut Ui, fraction: f32, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), px(5.0)), Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(2), LINE_2);
-    let mut fill = rect;
-    fill.set_width((rect.width() * fraction.clamp(0.0, 1.0)).max(if fraction > 0.0 { 3.0 } else { 0.0 }));
-    p.rect_filled(fill, CornerRadius::same(2), color);
-}
 
 /// The centre stage background.
 pub fn paint_stage(painter: &egui::Painter, rect: Rect) {
@@ -694,8 +699,10 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
 }
 
 /// Frames.
+/// A pane's frame: fill only. The panel's own separator line is the one
+/// divider between panes (a frame stroke next to it would double it).
 pub fn pane_frame(fill: Color32) -> egui::Frame {
-    egui::Frame::new().fill(fill).inner_margin(Margin::ZERO).stroke(Stroke::new(1.0, LINE))
+    egui::Frame::new().fill(fill).inner_margin(Margin::ZERO)
 }
 
 pub fn card_frame() -> egui::Frame {

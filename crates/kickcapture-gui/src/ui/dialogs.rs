@@ -1,12 +1,12 @@
 //! Dialogs: Record / Watch (qualities + every recording option), Clip it,
-//! Recover, Render, Publish.
+//! Recover, Render, Publish, and the transcript window.
 
 use std::{path::PathBuf, time::Duration};
 
 use eframe::egui::{self, Id, Margin, RichText, Stroke, Ui};
 use kickcapture_core::{
     config::Privacy,
-    util::{parse_duration, parse_size},
+    util::{format_hms, parse_duration, parse_size, secs_f64},
 };
 use kickcapture_pipeline::{
     highlights::MomentOptions,
@@ -28,6 +28,17 @@ pub struct Dialogs {
     pub recover: Option<PathBuf>,
     pub render: Option<RenderDialog>,
     pub publish: Option<PublishDialog>,
+    pub transcript: Option<TranscriptView>,
+}
+
+/// The "Show transcript" window of a recording (its whole-stream
+/// transcript, one timed phrase per row).
+#[derive(Debug)]
+pub struct TranscriptView {
+    pub dir: PathBuf,
+    /// Loaded once when opened.
+    pub transcript: Result<Option<kickcapture_clips::stream::StreamTranscript>, String>,
+    pub filter: String,
 }
 
 #[derive(Debug)]
@@ -125,6 +136,11 @@ impl Dialogs {
         });
     }
 
+    pub fn open_transcript(&mut self, dir: &std::path::Path) {
+        let transcript = kickcapture_clips::stream::StreamTranscript::load(dir).map_err(|e| e.to_string());
+        self.transcript = Some(TranscriptView { dir: dir.to_path_buf(), transcript, filter: String::new() });
+    }
+
     pub fn open_recover(&mut self, dir: &std::path::Path) {
         self.recover = Some(dir.to_path_buf());
     }
@@ -178,6 +194,72 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     recover_dialog(app, ctx);
     render_dialog(app, ctx);
     publish_dialog(app, ctx);
+    transcript_window(app, ctx);
+}
+
+fn transcript_window(app: &mut App, ctx: &egui::Context) {
+    let Some(v) = app.dialogs.transcript.as_mut() else { return };
+    let mut open = true;
+    let screen = ctx.content_rect();
+    egui::Window::new(RichText::new(format!("Transcript · {}", crate::engine::jobs::short_name(&v.dir))).font(theme::font(14.0, Weight::SemiBold)))
+        .id(Id::unique("transcript-window"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .default_size([px(760.0).min(screen.width() * 0.8), px(560.0).min(screen.height() * 0.8)])
+        .pivot(egui::Align2::CENTER_CENTER)
+        .default_pos(screen.center())
+        .frame(modal_frame())
+        .show(ctx, |ui| {
+            let t = match &v.transcript {
+                Err(e) => {
+                    ui.label(RichText::new(e).color(theme::RED_TEXT));
+                    return;
+                }
+                Ok(None) => {
+                    ui.label(RichText::new("This recording has no transcript yet. Clip it with AI to make one.").color(theme::MUTED));
+                    return;
+                }
+                Ok(Some(t)) => t,
+            };
+            // Phrases when the model gave them; else the words in one block.
+            let rows: Vec<(f64, String)> = if t.phrases.is_empty() {
+                vec![(0.0, t.words.iter().map(|w| w.word.trim()).collect::<Vec<_>>().join(" "))]
+            } else {
+                t.phrases.iter().map(|p| (p.start, p.text.trim().to_owned())).collect()
+            };
+            ui.horizontal(|ui| {
+                let lang = t.language.as_deref().map(|l| format!(" · {l}")).unwrap_or_default();
+                let est = if t.estimated { " · times estimated" } else { "" };
+                ui.label(theme::m(format!("{}{lang} · {} phrases{est}", t.model, t.phrases.len()), 12.0, theme::MUTED));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if theme::small_button(ui, "Copy").on_hover_text("Copy the whole transcript").clicked() {
+                        let text = rows.iter().map(|(at, s)| format!("[{}] {s}", format_hms(secs_f64(*at)))).collect::<Vec<_>>().join("\n");
+                        ui.ctx().copy_text(text);
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut v.filter).hint_text("search").desired_width(px(200.0)).font(theme::mono(12.5)));
+                });
+            });
+            ui.add_space(px(6.0));
+            let filter = v.filter.to_lowercase();
+            egui::ScrollArea::vertical().id_salt("transcript-rows").auto_shrink([false, false]).show(ui, |ui| {
+                let mut shown = 0;
+                for (at, text) in rows.iter().filter(|(_, s)| filter.is_empty() || s.to_lowercase().contains(&filter)) {
+                    shown += 1;
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = px(14.0);
+                        ui.label(theme::m(format_hms(secs_f64(*at)), 12.5, theme::CYAN_DIM));
+                        ui.add(egui::Label::new(RichText::new(text).font(theme::font(13.5, Weight::Regular)).color(theme::TEXT_2)).wrap());
+                    });
+                }
+                if shown == 0 {
+                    ui.label(RichText::new("Nothing matches.").color(theme::MUTED));
+                }
+            });
+        });
+    if !open {
+        app.dialogs.transcript = None;
+    }
 }
 
 fn record_dialog(app: &mut App, ctx: &egui::Context) {
@@ -348,7 +430,7 @@ fn clip_dialog(app: &mut App, ctx: &egui::Context) {
             max: d.max.trim().parse().ok(),
         };
         app.engine.clip_job(&d.dir, opts);
-        app.bottom = BottomTab::Jobs;
+        app.bottom = BottomTab::Logs;
         close = false;
     }
     if close {
@@ -368,12 +450,12 @@ fn recover_dialog(app: &mut App, ctx: &egui::Context) {
         footer(ui, |ui| {
             if theme::primary_button(ui, "Recover and resume", true).clicked() {
                 app.engine.recover_job(&dir, false);
-                app.bottom = BottomTab::Jobs;
+                app.bottom = BottomTab::Logs;
                 close = true;
             }
             if theme::ghost_button(ui, "Repair only").on_hover_text("Do not reconnect to the stream").clicked() {
                 app.engine.recover_job(&dir, true);
-                app.bottom = BottomTab::Jobs;
+                app.bottom = BottomTab::Logs;
                 close = true;
             }
             if theme::ghost_button(ui, "Cancel").clicked() {
@@ -452,7 +534,7 @@ fn render_dialog(app: &mut App, ctx: &egui::Context) {
         match req {
             Ok(req) => {
                 app.engine.render_job(&d.target, d.approved, req);
-                app.bottom = BottomTab::Jobs;
+                app.bottom = BottomTab::Logs;
                 close = true;
             }
             Err(e) => d.error = Some(e.to_string()),
@@ -496,7 +578,7 @@ fn publish_dialog(app: &mut App, ctx: &egui::Context) {
         footer(ui, |ui| {
             if theme::primary_button(ui, "Publish", yt.signed_in).clicked() {
                 app.engine.publish_job(&d.clip, PublishRequest { privacy: d.privacy, file: d.file.clone() });
-                app.bottom = BottomTab::Jobs;
+                app.bottom = BottomTab::Logs;
                 close = true;
             }
             if theme::ghost_button(ui, "Cancel").clicked() {

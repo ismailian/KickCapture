@@ -112,17 +112,27 @@ impl JobReporter {
     }
 
     pub fn step(&self, i: usize) {
+        let mut log = None;
         self.with(|j| {
+            if j.step != i
+                && let Some(s) = j.steps.get(i)
+            {
+                log = Some(format!("{} {}: {s}", j.kind.label(), j.title));
+            }
             j.step = i;
             j.progress = None;
         });
+        if let Some(l) = log {
+            tracing::info!(target: "job", "{l}");
+        }
     }
-}
 
-impl Reporter for JobReporter {
-    fn info(&self, msg: &str) {
-        let msg = msg.trim().to_owned();
+    /// Adds a line to the job and writes it to the log (LOGS tab, target
+    /// `job`), prefixed with the job's kind and title.
+    fn push(&self, msg: String, level: tracing::Level) {
+        let mut tag = None;
         self.with(|j| {
+            tag = Some(format!("{} {}", j.kind.label(), j.title));
             // The clip pipeline's own messages mark its steps.
             if j.kind == JobKind::Clip && msg.starts_with("Analysing audio") {
                 j.step = j.step.max(2);
@@ -130,13 +140,24 @@ impl Reporter for JobReporter {
             if j.lines.len() == 400 {
                 j.lines.remove(0);
             }
-            j.lines.push(msg);
+            j.lines.push(msg.clone());
         });
+        let Some(tag) = tag else { return };
+        match level {
+            tracing::Level::ERROR => tracing::error!(target: "job", "{tag}: {msg}"),
+            tracing::Level::WARN => tracing::warn!(target: "job", "{tag}: {msg}"),
+            _ => tracing::info!(target: "job", "{tag}: {msg}"),
+        }
+    }
+}
+
+impl Reporter for JobReporter {
+    fn info(&self, msg: &str) {
+        self.push(msg.trim().to_owned(), tracing::Level::INFO);
     }
 
     fn warn(&self, msg: &str) {
-        self.info(&format!("! {msg}"));
-        tracing::warn!("{msg}");
+        self.push(format!("! {}", msg.trim()), tracing::Level::WARN);
     }
 
     fn progress(&self, stage: &str, done: u64, total: u64, unit: &str) {
@@ -214,6 +235,7 @@ impl Engine {
             ended: None,
         });
         self.repaint();
+        tracing::info!(target: "job", "{} {title}: started", kind.label());
         let e = Arc::clone(self);
         let reporter = Arc::new(JobReporter { engine: Arc::downgrade(self), id });
         let target = target.to_path_buf();
@@ -229,14 +251,22 @@ impl Engine {
                 Err(err) if is_cancelled(&err) || cancel.is_cancelled() => (JobState::Cancelled, (FeedKind::Job, format!("{}: cancelled", kind.label()))),
                 Err(err) => {
                     let msg = format!("{err:#}");
-                    reporter.info(&format!("! {msg}"));
+                    reporter.push(format!("! {msg}"), tracing::Level::ERROR);
                     (JobState::Failed(msg.clone()), (FeedKind::Failed, format!("{} failed: {msg}", kind.label())))
                 }
+            };
+            let state_log = match &state {
+                JobState::Done => Some("done"),
+                JobState::Cancelled => Some("cancelled"),
+                _ => None,
             };
             if let Some(j) = lock(&e.jobs).iter_mut().find(|j| j.id == id) {
                 j.state = state;
                 j.ended = Some(Instant::now());
                 j.progress = None;
+            }
+            if let Some(s) = state_log {
+                tracing::info!(target: "job", "{} {title}: {s}", kind.label());
             }
             e.feed(feed.0, &title, feed.1);
             if !target.as_os_str().is_empty() {

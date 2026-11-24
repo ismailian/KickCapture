@@ -10,7 +10,7 @@ pub mod settings;
 pub mod statusbar;
 pub mod studio;
 
-use eframe::egui::{self, Align, Layout, Stroke, Ui};
+use eframe::egui::{self, Align, Layout, Ui};
 
 use crate::{
     app::{App, Page},
@@ -22,9 +22,11 @@ use crate::{
 /// tabs, what the page shows, and the actions on the right (previews,
 /// recordings folder, settings).
 pub fn center_header(app: &mut App, ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), px(40.0)), egui::Sense::hover());
+    // Same height and hairline as the side panes' headers, so the three
+    // header lines run as one.
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), theme::header_h()), egui::Sense::hover());
     ui.painter().rect_filled(rect, 0.0, theme::TAB_BG);
-    ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::LINE));
+    theme::header_line(ui.painter(), rect);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(px(4.0), 0.0))).layout(Layout::left_to_right(Align::Center)));
     let ui = &mut child;
     let idx = match app.page {

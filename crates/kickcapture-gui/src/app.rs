@@ -6,7 +6,7 @@
 //! | > Live      |   3 x 2 grid of recordings                  | > Recordings  |
 //! | > Offline   |   (or the clip studio)                      | > Recording   |
 //! | > Watching  +----------------------------------+----------+ > Pipeline    |
-//! |             | FEED  LOGS  JOBS                 | CHAT     |               |
+//! |             | FEED  LOGS (Studio: JOBS table)  | CHAT     |               |
 //! +-------------+----------------------------------+----------+---------------+
 //! | status bar: recording · watching · jobs · OpenAI · YouTube · UTC          |
 //! +--------------------------------------------------------------------------+
@@ -35,7 +35,6 @@ pub enum Page {
 pub enum BottomTab {
     Feed,
     Logs,
-    Jobs,
 }
 
 /// Preferences of the app itself (not shared with the command line).
@@ -123,7 +122,7 @@ impl eframe::App for App {
 
         egui::Panel::bottom("statusbar")
             .exact_size(px(28.0))
-            .frame(egui::Frame::new().fill(theme::BAR).inner_margin(Margin::ZERO).stroke(Stroke::new(1.0, theme::LINE)))
+            .frame(theme::pane_frame(theme::BAR))
             .show(ui, |ui| ui::statusbar::show(self, ui));
 
         egui::Panel::left("channels")
@@ -140,21 +139,35 @@ impl eframe::App for App {
             .frame(theme::pane_frame(theme::PANEL_2))
             .show(ui, |ui| ui::library::show(self, ui));
 
-        egui::Panel::bottom("bottom-pane")
-            .resizable(true)
-            .default_size(px(250.0))
-            .size_range(px(150.0)..=px(620.0))
-            .frame(theme::pane_frame(theme::PANEL))
-            .show(ui, |ui| {
-                // The chat pane shares the bottom area, on the right.
-                egui::Panel::right("chat-pane")
+        // The bottom pane follows the page: Recordings gets FEED / LOGS and
+        // the chat; the Studio gets the JOBS table (each keeps its height).
+        match self.page {
+            Page::Grid => {
+                egui::Panel::bottom("bottom-pane")
                     .resizable(true)
-                    .default_size(px(520.0))
-                    .size_range(px(300.0)..=px(1000.0))
+                    .default_size(px(250.0))
+                    .size_range(px(150.0)..=px(620.0))
                     .frame(theme::pane_frame(theme::PANEL))
-                    .show(ui, |ui| ui::chat::show(self, ui));
-                ui::bottom::show(self, ui);
-            });
+                    .show(ui, |ui| {
+                        // The chat pane shares the bottom area, on the right.
+                        egui::Panel::right("chat-pane")
+                            .resizable(true)
+                            .default_size(px(520.0))
+                            .size_range(px(300.0)..=px(1000.0))
+                            .frame(theme::pane_frame(theme::PANEL))
+                            .show(ui, |ui| ui::chat::show(self, ui));
+                        ui::bottom::show(self, ui);
+                    });
+            }
+            Page::Studio => {
+                egui::Panel::bottom("jobs-pane")
+                    .resizable(true)
+                    .default_size(px(170.0))
+                    .size_range(px(110.0)..=px(520.0))
+                    .frame(theme::pane_frame(theme::PANEL))
+                    .show(ui, |ui| ui::bottom::jobs(self, ui));
+            }
+        }
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let rect = ui.max_rect();

@@ -1,13 +1,13 @@
-//! Bottom pane: FEED (events), LOGS (diagnostics), JOBS (long work with
-//! steps and progress). A tab strip, a filter-chip row, dense rows.
+//! Bottom pane. Recordings page: FEED (events) and LOGS (diagnostics, with
+//! every job's messages). Studio: JOBS, a table with one row per job.
 
-use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Stroke, Ui, vec2};
+use eframe::egui::{self, Align, Color32, Layout, RichText, Ui};
 use tracing::Level;
 
 use crate::{
     app::{App, BottomTab},
     engine::{FeedKind, JobState, lock},
-    theme::{self, Icon, Tab, Weight, pad, px},
+    theme::{self, Icon, Tab, Weight, px},
 };
 
 #[derive(Debug, Default)]
@@ -21,34 +21,23 @@ pub struct BottomUi {
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let (log_total, log_warn) = app.logs.counts();
-    let (jobs_running, jobs_total) = {
-        let j = lock(&app.engine.jobs);
-        (j.iter().filter(|j| j.is_running()).count(), j.len())
-    };
     let feed_total = lock(&app.engine.feed).len();
     theme::strip(ui, |ui| {
         let idx = match app.bottom {
             BottomTab::Feed => 0,
             BottomTab::Logs => 1,
-            BottomTab::Jobs => 2,
         };
         let items = [
             Tab { icon: Some(Icon::List), label: "Feed", badge: (feed_total > 0).then(|| (feed_total.min(999).to_string(), theme::MUTED)) },
             Tab { icon: Some(Icon::Bolt), label: "Logs", badge: (log_warn > 0).then(|| (log_warn.min(999).to_string(), theme::AMBER)).or_else(|| (log_total > 0).then(|| (log_total.min(9999).to_string(), theme::MUTED))) },
-            Tab {
-                icon: Some(Icon::Refresh),
-                label: "Jobs",
-                badge: if jobs_running > 0 { Some((jobs_running.to_string(), theme::CYAN)) } else { (jobs_total > 0).then(|| (jobs_total.to_string(), theme::MUTED)) },
-            },
         ];
         if let Some(i) = theme::tabs(ui, &items, idx) {
-            app.bottom = [BottomTab::Feed, BottomTab::Logs, BottomTab::Jobs][i];
+            app.bottom = [BottomTab::Feed, BottomTab::Logs][i];
         }
     });
     match app.bottom {
         BottomTab::Feed => feed(app, ui),
         BottomTab::Logs => logs(app, ui),
-        BottomTab::Jobs => jobs(app, ui),
     }
 }
 
@@ -158,117 +147,138 @@ fn logs(app: &mut App, ui: &mut Ui) {
     });
 }
 
-fn jobs(app: &mut App, ui: &mut Ui) {
-    struct JobView {
+/// The Studio's bottom pane: one row per job (`channel · recording ·
+/// state · time`). Each job's messages go to LOGS (target `job`).
+pub fn jobs(app: &mut App, ui: &mut Ui) {
+    struct Row {
         id: u64,
-        kind: &'static str,
-        title: String,
-        state: JobState,
-        steps: Vec<&'static str>,
-        step: usize,
-        progress: Option<crate::engine::jobs::JobProgress>,
-        last: Vec<String>,
+        channel: String,
+        stamp: String,
+        state: String,
+        color: Color32,
+        running: bool,
+        error: Option<String>,
         elapsed: std::time::Duration,
-        target: std::path::PathBuf,
+        dir: Option<std::path::PathBuf>,
     }
-    let jobs: Vec<JobView> = lock(&app.engine.jobs)
+    let rows: Vec<Row> = lock(&app.engine.jobs)
         .iter()
         .rev()
-        .map(|j| JobView {
-            id: j.id,
-            kind: j.kind.label(),
-            title: j.title.clone(),
-            state: j.state.clone(),
-            steps: j.steps.clone(),
-            step: j.step,
-            progress: j.progress.clone(),
-            last: j.lines.iter().rev().take(4).rev().cloned().collect(),
-            elapsed: j.ended.unwrap_or_else(std::time::Instant::now).duration_since(j.started),
-            target: j.target.clone(),
+        .map(|j| {
+            let (channel, stamp, dir) = recording_of(&j.target);
+            let what = if j.state == JobState::Running {
+                let step = j.steps.get(j.step).copied().filter(|_| j.steps.len() > 1).map(str::to_owned).or_else(|| j.progress.as_ref().map(|p| p.stage.clone()));
+                let pct = j.progress.as_ref().filter(|p| p.total > 0).map(|p| if p.unit == "‰" || p.unit.is_empty() { format!(" · {:.0}%", p.done as f64 * 100.0 / p.total as f64) } else { format!(" · {}/{} {}", p.done, p.total, p.unit) });
+                match step {
+                    Some(s) => format!("{} · {s}{}", j.kind.label(), pct.unwrap_or_default()),
+                    None => format!("{}{}", j.kind.label(), pct.unwrap_or_default()),
+                }
+            } else {
+                let s = match &j.state {
+                    JobState::Done => "done",
+                    JobState::Failed(_) => "failed",
+                    _ => "cancelled",
+                };
+                format!("{} · {s}", j.kind.label())
+            };
+            let color = match &j.state {
+                JobState::Running => theme::CYAN,
+                JobState::Done => theme::GREEN,
+                JobState::Failed(_) => theme::RED_TEXT,
+                JobState::Cancelled => theme::DIM,
+            };
+            Row {
+                id: j.id,
+                channel,
+                stamp,
+                state: what,
+                color,
+                running: j.is_running(),
+                error: if let JobState::Failed(e) = &j.state { Some(e.clone()) } else { None },
+                elapsed: j.ended.unwrap_or_else(std::time::Instant::now).duration_since(j.started),
+                dir,
+            }
         })
         .collect();
-    let running = jobs.iter().filter(|j| j.state == JobState::Running).count();
+    let running = rows.iter().filter(|r| r.running).count();
     if running > 0 {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
     }
-    chips_row(ui, |ui| {
-        ui.label(theme::note(format!("{running} running · {} total", jobs.len())));
+    theme::strip(ui, |ui| {
+        let badge = if running > 0 { Some((running.to_string(), theme::CYAN)) } else { (!rows.is_empty()).then(|| (rows.len().to_string(), theme::MUTED)) };
+        theme::tabs(ui, &[Tab { icon: Some(Icon::Refresh), label: "Jobs", badge }], 0);
+        ui.add_space(px(8.0));
+        ui.label(theme::note(format!("{running} running · {} total · details in Logs", rows.len())));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if jobs.len() > running && theme::ghost_button(ui, "Clear finished").clicked() {
+            ui.add_space(px(10.0));
+            if rows.len() > running && theme::small_button(ui, "Clear finished").clicked() {
                 app.engine.clear_finished_jobs();
             }
         });
     });
+    const CH: f32 = 150.0;
+    const STAMP: f32 = 160.0;
+    const TIME: f32 = 72.0;
+    const ACT: f32 = 70.0;
+    let cols = |ui: &mut Ui, ch: RichText, stamp: RichText, state: RichText, time: RichText| {
+        ui.spacing_mut().item_spacing.x = px(14.0);
+        theme::cell(ui, px(CH), ch);
+        theme::cell(ui, px(STAMP), stamp);
+        let state_w = (ui.available_width() - px(TIME) - px(ACT) - px(28.0)).max(px(80.0));
+        let r = theme::cell(ui, state_w, state);
+        theme::cell(ui, px(TIME), time);
+        r
+    };
+    theme::row(ui, px(26.0), |ui| {
+        let h = |t: &str| RichText::new(t.to_uppercase()).font(theme::font(11.5, Weight::Medium)).color(theme::LABEL);
+        cols(ui, h("Channel"), h("Recording"), h("State"), h("Time"));
+    });
+    theme::hairline(ui);
     egui::ScrollArea::vertical().id_salt("jobs").auto_shrink([false, false]).show(ui, |ui| {
-        if jobs.is_empty() {
+        if rows.is_empty() {
             theme::note_row(ui, "No jobs yet. Clip it, Inspect, Recover, Render and Publish run here.");
         }
-        for j in jobs {
-            egui::Frame::new()
-                .fill(theme::ELEV)
-                .stroke(Stroke::new(1.0, theme::LINE))
-                .corner_radius(6)
-                .inner_margin(egui::Margin::same(px(10.0) as i8))
-                .outer_margin(egui::Margin { left: pad() as i8, right: pad() as i8, top: 0, bottom: px(8.0) as i8 })
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        let (t, c) = match &j.state {
-                            JobState::Running => ("running", theme::CYAN),
-                            JobState::Done => ("done", theme::GREEN),
-                            JobState::Failed(_) => ("failed", theme::RED_TEXT),
-                            JobState::Cancelled => ("cancelled", theme::DIM),
-                        };
-                        theme::tag(ui, t, c);
-                        ui.label(RichText::new(j.kind).font(theme::font(14.0, Weight::SemiBold)));
-                        ui.label(theme::m(j.title.clone(), 13.0, theme::TEXT_2));
-                        ui.label(theme::m(kickcapture_core::util::format_hms(j.elapsed), 12.5, theme::MUTED));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if j.state == JobState::Running {
-                                if theme::danger_button(ui, "Cancel").clicked() {
-                                    app.engine.cancel_job(j.id);
-                                }
-                            } else if j.target.is_dir() && theme::ghost_button(ui, "Show").clicked() {
-                                app.library.selected = Some(crate::engine::jobs::library_dir(&j.target).to_path_buf());
-                            }
-                        });
-                    });
-                    if j.steps.len() > 1 {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = px(6.0);
-                            for (i, s) in j.steps.iter().enumerate() {
-                                let done = i < j.step || j.state == JobState::Done;
-                                let cur = i == j.step && j.state == JobState::Running;
-                                let (r, _) = ui.allocate_exact_size(vec2(px(14.0), px(14.0)), Sense::hover());
-                                if done {
-                                    theme::paint_icon(ui.painter(), r, Icon::Check, theme::CYAN);
-                                } else if cur {
-                                    theme::dot(ui.painter(), r.center(), theme::AMBER, 4.0);
-                                } else {
-                                    ui.painter().circle_stroke(r.center(), px(4.0), Stroke::new(1.0, theme::DIM));
-                                }
-                                let color = if done { theme::TEXT_2 } else if cur { theme::TEXT } else { theme::DIM };
-                                ui.label(RichText::new(*s).font(theme::font(13.0, if cur { Weight::Medium } else { Weight::Regular })).color(color));
-                                if i + 1 < j.steps.len() {
-                                    ui.label(RichText::new("—").color(theme::LINE_3));
-                                }
-                            }
-                        });
-                    }
-                    if let Some(p) = &j.progress {
-                        let frac = if p.total == 0 { 0.0 } else { p.done as f32 / p.total as f32 };
-                        let label = if p.unit == "‰" { format!("{} · {:.0}%", p.stage, frac * 100.0) } else { format!("{} · {}/{} {}", p.stage, p.done, p.total, p.unit) };
-                        ui.label(theme::m(label, 12.5, theme::TEXT_2));
-                        theme::meter(ui, frac, theme::CYAN);
-                    }
-                    for l in &j.last {
-                        let color = if l.starts_with('!') { theme::AMBER } else { theme::MUTED };
-                        ui.add(egui::Label::new(theme::m(l.clone(), 12.5, color)).truncate()).on_hover_text(l);
-                    }
-                    if let JobState::Failed(e) = &j.state {
-                        ui.add(egui::Label::new(RichText::new(e).color(theme::RED_TEXT).font(theme::font(13.0, Weight::Regular))).wrap());
+        for r in rows {
+            let (resp, state_resp) = theme::row(ui, px(26.0), |ui| {
+                let state_resp = cols(
+                    ui,
+                    theme::m(r.channel.clone(), 13.0, theme::CYAN_LIT),
+                    theme::m(r.stamp.clone(), 13.0, theme::TEXT_2),
+                    RichText::new(&r.state).font(theme::font(13.0, Weight::Medium)).color(r.color),
+                    theme::m(kickcapture_core::util::format_hms(r.elapsed), 13.0, theme::MUTED),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if r.running && theme::danger_button(ui, "Cancel").clicked() {
+                        app.engine.cancel_job(r.id);
                     }
                 });
+                state_resp
+            });
+            if let Some(e) = &r.error {
+                state_resp.on_hover_text(e);
+            }
+            if let Some(d) = &r.dir {
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Show the recording in the library").clicked() {
+                    app.library.selected = Some(d.clone());
+                }
+            }
         }
     });
+}
+
+/// `(channel, "2026-11-24 10:47:09", recording dir)` of a job target
+/// (a recording or one of its clips); dashes when it is neither.
+fn recording_of(target: &std::path::Path) -> (String, String, Option<std::path::PathBuf>) {
+    let dir = crate::engine::jobs::library_dir(target);
+    let name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    match (dir.parent().and_then(name), name(dir)) {
+        (Some(ch), Some(stamp)) if dir.is_dir() => {
+            let pretty = match stamp.split_once('_') {
+                Some((d, t)) if d.len() == 10 => format!("{d} {}", t.replace('-', ":")),
+                _ => stamp,
+            };
+            (ch, pretty, Some(dir.to_path_buf()))
+        }
+        _ => ("–".into(), "–".into(), None),
+    }
 }
