@@ -114,7 +114,6 @@ fn row(app: &mut App, ui: &mut Ui, e: &LibraryEntry) {
     let dir = e.dir.clone();
     let clippable = e.clippable();
     resp.context_menu(|ui| {
-        ui.set_min_width(px(190.0));
         if ui.add_enabled(clippable, egui::Button::new("Clip it…")).clicked() {
             app.dialogs.open_clip(&dir);
             ui.close();

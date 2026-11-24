@@ -9,45 +9,64 @@ pub mod library;
 pub mod settings;
 pub mod statusbar;
 pub mod studio;
-pub mod topbar;
 
-use eframe::egui::{self, Align, Layout, RichText, Stroke, Ui};
+use eframe::egui::{self, Align, Layout, Stroke, Ui};
 
 use crate::{
     app::{App, Page},
     engine::MAX_SLOTS,
-    theme::{self, Icon, Weight, px},
+    theme::{self, Icon, px},
 };
 
-/// The centre's tab header (like a terminal tab): what is shown, plus its
-/// controls on the right.
+/// The stream area's header, which is also the app's only header: the page
+/// tabs, what the page shows, and the actions on the right (previews,
+/// recordings folder, settings).
 pub fn center_header(app: &mut App, ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), px(40.0)), egui::Sense::hover());
     ui.painter().rect_filled(rect, 0.0, theme::TAB_BG);
     ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::LINE));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(px(14.0), 0.0))).layout(Layout::left_to_right(Align::Center)));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(px(4.0), 0.0))).layout(Layout::left_to_right(Align::Center)));
     let ui = &mut child;
-    let (icon, title) = match app.page {
-        Page::Grid => (Icon::Grid, "Recordings".to_owned()),
-        Page::Studio => (
-            Icon::Film,
-            app.studio.recording.as_ref().map(|d| format!("Studio · {}", crate::engine::jobs::short_name(d))).unwrap_or_else(|| "Studio".into()),
-        ),
+    let idx = match app.page {
+        Page::Grid => 0,
+        Page::Studio => 1,
     };
-    let (r, _) = ui.allocate_exact_size(egui::vec2(px(16.0), px(16.0)), egui::Sense::hover());
-    theme::paint_icon(ui.painter(), r, icon, theme::MUTED);
-    ui.label(RichText::new(title).font(theme::font(14.0, Weight::Regular)).color(theme::TEXT));
-    if app.page == Page::Grid {
-        let active = app.engine.active_slots();
-        ui.add_space(px(10.0));
-        let (r, _) = ui.allocate_exact_size(egui::vec2(px(10.0), px(10.0)), egui::Sense::hover());
-        theme::dot(ui.painter(), r.center(), if active > 0 { theme::RED } else { theme::DIM }, 4.0);
-        ui.label(theme::m(format!("{active}/{MAX_SLOTS} recording"), 12.5, if active > 0 { theme::TEXT_2 } else { theme::MUTED }));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    let active = app.engine.active_slots();
+    let rec_badge = (active > 0).then(|| (format!("{active}/{MAX_SLOTS}"), theme::RED_TEXT));
+    let items = [
+        theme::Tab { icon: Some(Icon::Grid), label: "Recordings", badge: rec_badge },
+        theme::Tab { icon: Some(Icon::Film), label: "Studio", badge: None },
+    ];
+    if let Some(i) = theme::tabs(ui, &items, idx) {
+        app.page = [Page::Grid, Page::Studio][i];
+    }
+    ui.add_space(px(12.0));
+    match app.page {
+        Page::Grid => {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(px(10.0), px(10.0)), egui::Sense::hover());
+            theme::dot(ui.painter(), r.center(), if active > 0 { theme::RED } else { theme::DIM }, 4.0);
+            ui.label(theme::m(format!("{active}/{MAX_SLOTS} recording"), 12.5, if active > 0 { theme::TEXT_2 } else { theme::MUTED }));
+        }
+        Page::Studio => {
+            if let Some(d) = &app.studio.recording {
+                ui.label(theme::m(crate::engine::jobs::short_name(d), 12.5, theme::TEXT_2));
+            }
+        }
+    }
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.add_space(px(6.0));
+        if theme::icon_button(ui, Icon::Gear, "Settings", theme::MUTED).clicked() {
+            app.open_settings();
+        }
+        if theme::icon_button(ui, Icon::Folder, "Open the recordings folder", theme::MUTED).clicked() {
+            app.engine.open_path(&app.engine.output_dir());
+        }
+        if app.page == Page::Grid {
+            ui.add_space(px(6.0));
             let label = if app.prefs.previews { "previews on" } else { "previews off" };
             if theme::chip(ui, label, app.prefs.previews).on_hover_text("Live previews in the grid (one small FFmpeg decoder per recording)").clicked() {
                 app.prefs.previews = !app.prefs.previews;
             }
-        });
-    }
+        }
+    });
 }

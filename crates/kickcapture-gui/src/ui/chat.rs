@@ -65,7 +65,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         let dot = app.chat.channel.as_deref().map(color_of);
         let resp = theme::chip_dot(ui, &label, app.chat.channel.is_some(), dot, None).on_hover_text("Show one channel");
         egui::Popup::menu(&resp).show(|ui| {
-            ui.set_min_width(px(180.0));
             if ui.selectable_label(app.chat.channel.is_none(), "all channels").clicked() {
                 app.chat.channel = None;
                 ui.close();

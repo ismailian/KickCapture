@@ -67,7 +67,7 @@ impl Ffmpeg {
     /// `configured`, else `ffmpeg` from the PATH; checked by running it.
     pub async fn locate(configured: Option<&Path>) -> Result<Self> {
         let path = configured.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("ffmpeg"));
-        let out = tokio::process::Command::new(&path)
+        let out = command(&path)
             .args(["-hide_banner", "-version"])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -272,7 +272,7 @@ pub async fn render(ffmpeg: &Ffmpeg, job: &RenderJob, on_progress: &(dyn Fn(f64)
         return Err(Error::Invalid(format!("missing caption file {c}")));
     }
     let tmp = job.dir.join(tmp_name(&job.output));
-    let mut child = tokio::process::Command::new(&ffmpeg.path)
+    let mut child = command(&ffmpeg.path)
         .args(job.args())
         .current_dir(&job.dir)
         .stdin(Stdio::null())
@@ -325,7 +325,7 @@ pub async fn render(ffmpeg: &Ffmpeg, job: &RenderJob, on_progress: &(dyn Fn(f64)
 /// file first.
 pub async fn remux_to_mp4(ffmpeg: &Ffmpeg, dir: &Path, input: &str, output: &str) -> Result<()> {
     let tmp = tmp_name(output);
-    let out = tokio::process::Command::new(&ffmpeg.path)
+    let out = command(&ffmpeg.path)
         .args(["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-i", input, "-map", "0:v:0?", "-map", "0:a:0?"])
         .args(["-c", "copy", "-movflags", "+faststart", "-f", "mp4", &tmp])
         .current_dir(dir)
@@ -340,6 +340,17 @@ pub async fn remux_to_mp4(ffmpeg: &Ffmpeg, dir: &Path, input: &str, output: &str
         return Err(Error::Failed(err.lines().last().unwrap_or("remux failed").to_owned()));
     }
     std::fs::rename(dir.join(&tmp), dir.join(output)).map_err(|e| io(format!("creating {output}"), e))
+}
+
+
+/// FFmpeg as a background process: no console window on Windows (a GUI
+/// app has none to share, so Windows would open one per run).
+fn command(path: &std::path::Path) -> tokio::process::Command {
+    #[allow(unused_mut)]
+    let mut c = tokio::process::Command::new(path);
+    #[cfg(windows)]
+    c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    c
 }
 
 #[cfg(test)]

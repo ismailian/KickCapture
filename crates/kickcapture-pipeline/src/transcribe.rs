@@ -53,14 +53,11 @@ pub fn to_raw(t: Transcription) -> RawTranscript {
     }
 }
 
-/// Context for the speech recognizer: names and spelling.
-pub fn prompt_for(channel: &str, title: Option<&str>) -> String {
-    let mut prompt = format!("Livestream by {channel}");
-    if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
-        prompt.push_str(": ");
-        prompt.extend(title.chars().take(150));
-    }
-    prompt
+/// Context for the speech recognizer: the channel name, for its spelling.
+/// Only that: on music or noise the recognizer tends to "transcribe" its
+/// prompt, and a stream title came back as speech that way.
+pub fn prompt_for(channel: &str, _title: Option<&str>) -> String {
+    channel.to_owned()
 }
 
 /// Whole-stream transcription options.

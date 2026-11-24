@@ -2,9 +2,7 @@
 //!
 //! ```text
 //! +--------------------------------------------------------------------------+
-//! | (o) KickCapture   [Recordings] [Studio]                          (gear)  |  title bar
-//! +-------------+--------------------------------------------+---------------+
-//! | CHANNELS    | [tab] Recordings · 2/6                      | LIBRARY       |
+//! | CHANNELS    | [Recordings] [Studio]   (folder) (gear)     | LIBRARY       |
 //! | > Live      |   3 x 2 grid of recordings                  | > Recordings  |
 //! | > Offline   |   (or the clip studio)                      | > Recording   |
 //! | > Watching  +----------------------------------+----------+ > Pipeline    |
@@ -122,11 +120,6 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.placement.update(&ctx);
-
-        egui::Panel::top("titlebar")
-            .exact_size(px(46.0))
-            .frame(egui::Frame::new().fill(theme::BAR).inner_margin(Margin::ZERO).stroke(Stroke::new(1.0, theme::LINE)))
-            .show(ui, |ui| ui::topbar::show(self, ui));
 
         egui::Panel::bottom("statusbar")
             .exact_size(px(28.0))

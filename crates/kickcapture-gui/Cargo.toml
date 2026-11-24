@@ -38,3 +38,25 @@ windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_Found
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1.20"
+
+# Desktop installer (cargo packager --release, from this directory).
+# Fonts, the icon and FFmpeg are installed beside the exe, not built in:
+# the app finds them at <install dir>/assets and <install dir>/ffmpeg.
+# `scripts/stage-ffmpeg.ps1` copies an FFmpeg build into target/ffmpeg-bundle.
+[package.metadata.packager]
+product-name = "KickCapture"
+identifier = "com.kickcapture.app"
+formats = ["nsis"]
+before-packaging-command = "cargo build --release -p kickcapture-gui"
+out-dir = "../../target/installer"
+binaries = [{ path = "kickcapture-app", main = true }]
+icons = ["../../assets/icons/icon.ico", "../../assets/icons/icon-256.png"]
+description = "Record, watch, clip and publish Kick livestreams"
+resources = [
+    { src = "../../assets/fonts", target = "assets/fonts" },
+    { src = "../../assets/icons/icon-256.png", target = "assets/icons/icon-256.png" },
+    { src = "../../target/ffmpeg-bundle", target = "ffmpeg" },
+]
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"

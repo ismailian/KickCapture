@@ -2,7 +2,7 @@ KickCapture
 
 «A native Rust CLI application for capturing Kick livestreams directly from their HLS delivery streams and saving them locally without screen recording, transcoding, or external media executables.»
 
-Project status: MVP + monitoring + live assembly + Linux build + YouTube publishing + chat capture + clip detection + transcription + AI moment finding + review page + rendering + Shorts implemented (v0.8.0)
+Project status: MVP + monitoring + live assembly + Linux build + YouTube publishing + chat capture + clip detection + transcription + AI moment finding + review page + rendering + Shorts + desktop app implemented (v0.9.0)
 
 The clipping pipeline, end to end (each step is user-invoked; nothing is published automatically):
 
@@ -59,6 +59,24 @@ Quick start
     kickcapture publish recordings/xqc/2026-11-19_18-30-00/clips/03 --privacy unlisted
     kickcapture publish <clip dir> <clip dir> --title "{channel}: {title} #{clip}" --tags kick,xqc
     kickcapture publish recordings/xqc/2026-11-19_18-30-00 --publish-at 2026-11-22T18:00:00Z   # whole recording
+
+Desktop app (kickcapture-app): the same features in one window, built on the same libraries as the
+command line tool (it never runs the CLI). Channels on the left with their live status (add by
+name or kick.com URL, checked every minute; right-click for Record / Watch), a 3 x 2 grid of up to
+six recordings in the middle with live previews decoded from the segments already being recorded
+(no second connection), the library and each recording's pipeline on the right, feed / logs / jobs
+and the live chat of every live channel at the bottom. "Clip it" runs the whole pipeline (transcribe,
+find moments, cut, render Shorts) as a background job; the Studio previews each clip with sound,
+keep / discard / edit titles (keys A, X, U, J, K, Space), and Publish is always a manual click.
+Settings (gear, top right) edit the same config file as `kickcapture config`.
+
+    cargo run -p kickcapture-gui                     # debug run from the workspace (finds assets/)
+    powershell -File scripts/stage-ffmpeg.ps1        # copy ffmpeg.exe into target/ffmpeg-bundle
+    cd crates/kickcapture-gui && cargo packager --release   # installer -> target/installer/
+
+The installer puts the fonts, the icon and FFmpeg beside the exe (assets/, ffmpeg/) instead of
+inside it; without a bundled FFmpeg the app uses the one on PATH or the configured
+`render.ffmpeg`. A relative `storage.output_directory` is resolved under Videos/KickCapture.
 
 Optional config keys not printed by `config show` when unset: `recording.live_edge = 3`,
 `network.user_agent = "..."`. Stop requests: Ctrl+C everywhere, SIGTERM/SIGHUP on Linux/macOS.
@@ -262,7 +280,9 @@ Workspace layout (implementation)
     crates/kickcapture-render  lib: FFmpeg rendering: ASS captions with word highlight, 9:16 layouts
     crates/kickcapture-review  lib: local review page (axum on 127.0.0.1, token, range requests)
     crates/kickcapture-youtube  lib: OAuth (loopback + PKCE), token store, resumable uploads, metadata
+    crates/kickcapture-pipeline  lib: the shared workflows (watch, recover, transcribe, clip, render, publish)
     crates/kickcapture-cli    binary: clap commands, in-place progress display, logging
+    crates/kickcapture-gui    binary kickcapture-app: egui desktop app (channels, grid, studio, chat)
 
 Deviations from the proposal below: segment tracking uses an append-only NDJSON journal instead
 of SQLite (O(1) per segment, crash-tolerant, no C dependency); the M3U8 parser is in-house rather

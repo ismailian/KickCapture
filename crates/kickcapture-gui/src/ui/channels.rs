@@ -157,7 +157,6 @@ fn channel_row(app: &mut App, ui: &mut Ui, c: &ChannelEntry, watching: bool, rec
     }
     let name = c.name.clone();
     resp.context_menu(|ui| {
-        ui.set_min_width(px(190.0));
         if ui
             .add_enabled(live && !recording, egui::Button::new("Record…"))
             .on_disabled_hover_text(if recording { "Already recording" } else { "The channel is not live" })

@@ -313,7 +313,8 @@ impl OpenAiClient {
         // Generous: the server transcribes before it answers.
         let timeout = Duration::from_secs(120 + req.audio.len() as u64 / (64 * 1024));
         let (_, body) = self.send(self.http.post(self.endpoint("audio/transcriptions")).multipart(form).timeout(timeout)).await?;
-        parse(req.model, kind != Timing::None, &body).map_err(|e| (e, None))
+        let prompt = req.prompt.filter(|_| kind != Timing::Segments);
+        parse(req.model, kind != Timing::None, &body).map(|t| drop_prompt_echo(t, prompt)).map_err(|e| (e, None))
     }
 }
 
@@ -349,6 +350,46 @@ fn api_error(status: StatusCode, body: &[u8]) -> Error {
     Error::Api { status: status.as_u16(), message: message.chars().filter(|c| !c.is_control()).take(300).collect() }
 }
 
+/// Lower-case words, letters and digits only.
+fn words_of(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect()
+}
+
+/// Whether `text` is the prompt coming back rather than speech: on music,
+/// noise or silence Whisper (and the GPT transcribers) often "transcribe"
+/// their prompt, sometimes with a word or number changed.
+fn echoes_prompt(text: &str, prompt: &str) -> bool {
+    let said = words_of(text);
+    if said.is_empty() {
+        return false;
+    }
+    let known: std::collections::HashSet<String> = words_of(prompt).into_iter().collect();
+    let shared = said.iter().filter(|w| known.contains(*w)).count();
+    // Every word of a short phrase, or nearly every word of a longer one.
+    if said.len() < 3 { shared == said.len() } else { shared as f64 / said.len() as f64 >= 0.8 }
+}
+
+/// Removes the parts of a transcription that only repeat the prompt.
+fn drop_prompt_echo(mut t: Transcription, prompt: Option<&str>) -> Transcription {
+    let Some(prompt) = prompt.filter(|p| !p.trim().is_empty()) else { return t };
+    if t.segments.is_empty() {
+        if echoes_prompt(&t.text, prompt) {
+            tracing::debug!("transcription repeated the prompt; dropped");
+            t.text.clear();
+            t.words.clear();
+        }
+        return t;
+    }
+    let (echo, kept): (Vec<Segment>, Vec<Segment>) = t.segments.into_iter().partition(|s| echoes_prompt(&s.text, prompt));
+    if !echo.is_empty() {
+        tracing::debug!(dropped = echo.len(), "transcription segments repeated the prompt; dropped");
+        t.words.retain(|w| !echo.iter().any(|s| w.start >= s.start - 0.05 && w.end <= s.end + 0.05));
+        t.text = kept.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
+    }
+    t.segments = kept;
+    t
+}
+
 fn parse(model: &str, timestamps: bool, body: &[u8]) -> Result<Transcription> {
     #[derive(Deserialize)]
     struct Raw {
@@ -375,6 +416,42 @@ fn parse(model: &str, timestamps: bool, body: &[u8]) -> Result<Transcription> {
     }
     segments.retain(|s| !s.text.is_empty());
     Ok(Transcription { model: model.to_owned(), text: raw.text.trim().to_owned(), language: raw.language, segments, words, timed: timestamps })
+}
+
+#[cfg(test)]
+mod echo_tests {
+    use super::*;
+
+    fn seg(start: f64, end: f64, text: &str) -> Segment {
+        Segment { start, end, text: text.into(), no_speech_prob: None, avg_logprob: None, compression_ratio: None }
+    }
+
+    #[test]
+    fn prompt_echo_is_dropped_speech_is_kept() {
+        let prompt = "Livestream by n3on: N3on x Nevaeh Hawaii Day 1";
+        assert!(echoes_prompt("N3on x Nevaeh Hawaii Day 2", prompt));
+        assert!(echoes_prompt("n3on", "n3on"));
+        assert!(!echoes_prompt("bro look at that car over there", prompt));
+        assert!(!echoes_prompt("Day one in Hawaii was crazy, chat", prompt));
+        let t = Transcription {
+            model: "whisper-1".into(),
+            text: "N3on x Nevaeh Hawaii Day 2 no way bro".into(),
+            language: None,
+            segments: vec![seg(11.1, 29.3, "N3on x Nevaeh Hawaii Day 2"), seg(30.0, 31.5, "no way bro")],
+            words: vec![
+                Word { start: 11.1, end: 12.5, word: "N3on".into() },
+                Word { start: 30.0, end: 30.4, word: "no".into() },
+            ],
+            timed: true,
+        };
+        let t = drop_prompt_echo(t, Some(prompt));
+        assert_eq!(t.segments.len(), 1);
+        assert_eq!(t.text, "no way bro");
+        assert_eq!(t.words.len(), 1);
+        // Text-only answers: the whole text.
+        let only = Transcription { model: "gpt-transcribe".into(), text: "N3on x Nevaeh Hawaii Day 1".into(), language: None, segments: vec![], words: vec![], timed: false };
+        assert!(drop_prompt_echo(only, Some(prompt)).text.is_empty());
+    }
 }
 
 #[cfg(test)]
