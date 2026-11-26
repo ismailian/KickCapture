@@ -361,7 +361,9 @@ impl WatchObserver for GuiWatchObserver {
             WatchPhase::Stopped(why) => WatchView::Stopped(why),
             WatchPhase::Recording(live) => {
                 // The loop's recording goes into a slot (reserved by can_record).
-                let id = match lock(&self.slot).clone() {
+                // Bound first: a guard in the `match` head would live through the arms and deadlock the relock below.
+                let reserved = lock(&self.slot).clone();
+                let id = match reserved {
                     Some((id, _)) => id,
                     None => match e.add_slot(&self.channel, SlotSource::Watch, self.summary.clone()) {
                         Some(x) => {

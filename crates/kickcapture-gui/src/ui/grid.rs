@@ -91,7 +91,9 @@ fn manage_previews(app: &mut App, ctx: &egui::Context, minimized: bool) {
     for s in slots.iter_mut() {
         let should = want && !s.preview_off && s.state.is_active();
         match (&s.preview, should, &s.live) {
-            (None, true, Some(live)) => s.preview = Some(Preview::start(&app.engine.rt, &live.tap, ffmpeg.clone(), ctx.clone())),
+            (None, true, Some(_)) => {
+                s.preview = Some(Preview::start(&app.engine.rt, app.engine.http(), s.channel.clone(), ffmpeg.clone(), ctx.clone()));
+            }
             (Some(_), false, _) => s.preview = None,
             _ => {}
         }
@@ -136,7 +138,7 @@ fn cell(app: &mut App, ui: &mut Ui, rect: Rect, c: &CellView) {
             let st = lock(&prev.status).clone();
             let msg = match st {
                 PreviewStatus::Unavailable(e) => format!("no preview: {e}"),
-                _ => "preview starts with the first recorded segment".into(),
+                _ => "connecting to the live preview…".into(),
             };
             theme::centered_text(&p, video, &msg, theme::mono(11.0), theme::DIM);
         }

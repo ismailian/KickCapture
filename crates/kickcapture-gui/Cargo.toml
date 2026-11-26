@@ -47,9 +47,9 @@ winresource = "0.1.20"
 product-name = "KickCapture"
 identifier = "com.kickcapture.app"
 formats = ["nsis"]
-before-packaging-command = "cargo build --release -p kickcapture-gui"
+before-packaging-command = "cargo build --release -p kickcapture-gui -p kickcapture-notify"
 out-dir = "../../target/installer"
-binaries = [{ path = "kickcapture-app", main = true }]
+binaries = [{ path = "kickcapture-app", main = true }, { path = "kickcapture-notify", main = false }]
 icons = ["../../assets/icons/icon.ico", "../../assets/icons/icon-256.png"]
 description = "Record, watch, clip and publish Kick livestreams"
 resources = [
@@ -60,3 +60,5 @@ resources = [
 
 [package.metadata.packager.nsis]
 installer-mode = "currentUser"
+# The default template plus the notifier's install/uninstall steps.
+template = "installer.nsi"
