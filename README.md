@@ -66,8 +66,12 @@ name or kick.com URL, checked every minute; right-click for Record / Watch), a 3
 six recordings in the middle with live previews decoded from the segments already being recorded
 (no second connection), the library and each recording's pipeline on the right, feed / logs / jobs
 and the live chat of every live channel at the bottom. "Clip it" runs the whole pipeline (transcribe,
-find moments, cut, render Shorts) as a background job; the Studio previews each clip with sound,
-keep / discard / edit titles (keys A, X, U, J, K, Space), and Publish is always a manual click.
+find moments, cut, render Shorts) as a background job.
+
+Studio (kickcapture-studio, installed with the app, opened from it or the Start menu): its own
+window for the clips of a recording. A large player with sound, keep / discard / edit titles
+(keys A, X, U, J, K, Space), render and publish (always a manual click), with its own jobs list.
+The two apps share the configuration and the YouTube sign-in; each picks up the other's changes.
 Settings (gear, top right) edit the same config file as `kickcapture config`.
 
     cargo run -p kickcapture-gui                     # debug run from the workspace (finds assets/)
@@ -282,7 +286,7 @@ Workspace layout (implementation)
     crates/kickcapture-youtube  lib: OAuth (loopback + PKCE), token store, resumable uploads, metadata
     crates/kickcapture-pipeline  lib: the shared workflows (watch, recover, transcribe, clip, render, publish)
     crates/kickcapture-cli    binary: clap commands, in-place progress display, logging
-    crates/kickcapture-gui    binary kickcapture-app: egui desktop app (channels, grid, studio, chat)
+    crates/kickcapture-gui    binaries kickcapture-app (channels, grid, chat) and kickcapture-studio (clip studio), egui
 
 Deviations from the proposal below: segment tracking uses an append-only NDJSON journal instead
 of SQLite (O(1) per segment, crash-tolerant, no C dependency); the M3U8 parser is in-house rather

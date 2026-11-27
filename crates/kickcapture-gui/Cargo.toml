@@ -6,9 +6,16 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 
+[lib]
+doctest = false
+
 [[bin]]
 name = "kickcapture-app"
 path = "src/main.rs"
+
+[[bin]]
+name = "kickcapture-studio"
+path = "src/bin/kickcapture-studio.rs"
 
 [dependencies]
 kickcapture-core.workspace = true
@@ -49,7 +56,7 @@ identifier = "com.kickcapture.app"
 formats = ["nsis"]
 before-packaging-command = "cargo build --release -p kickcapture-gui -p kickcapture-notify"
 out-dir = "../../target/installer"
-binaries = [{ path = "kickcapture-app", main = true }, { path = "kickcapture-notify", main = false }]
+binaries = [{ path = "kickcapture-app", main = true }, { path = "kickcapture-studio", main = false }, { path = "kickcapture-notify", main = false }]
 icons = ["../../assets/icons/icon.ico", "../../assets/icons/icon-256.png"]
 description = "Record, watch, clip and publish Kick livestreams"
 resources = [

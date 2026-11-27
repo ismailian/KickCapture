@@ -88,6 +88,9 @@ pub struct Engine {
     next_id: std::sync::atomic::AtomicU64,
     /// Cancels every background task on exit.
     pub shutdown: tokio_util::sync::CancellationToken,
+    /// The configuration file's time when last read or written: the other
+    /// app (capture or studio) may change it.
+    config_mtime: Mutex<Option<std::time::SystemTime>>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -98,7 +101,9 @@ impl std::fmt::Debug for Engine {
 
 impl Engine {
     /// Starts the runtime and loads the configuration and channel list.
-    pub fn start(ctx: egui::Context) -> Result<Arc<Self>> {
+    /// The studio (`live: false`) neither polls channels, follows chats nor
+    /// starts watches: the capture app does.
+    pub fn start(ctx: egui::Context, live: bool) -> Result<Arc<Self>> {
         // Same override as the command line tool: KICKCAPTURE_CONFIG.
         let config_path = std::env::var_os("KICKCAPTURE_CONFIG")
             .map(PathBuf::from)
@@ -135,11 +140,16 @@ impl Engine {
             chat_enabled: std::sync::atomic::AtomicBool::new(true),
             next_id: std::sync::atomic::AtomicU64::new(1),
             shutdown: tokio_util::sync::CancellationToken::new(),
+            config_mtime: Mutex::new(None),
         });
-        channels::start_polling(&engine);
-        chat::start_manager(&engine);
+        *lock(&engine.config_mtime) = config_mtime(&engine.config_path);
         engine.rescan_library();
         youtube::refresh_status(&engine);
+        if !live {
+            return Ok(engine);
+        }
+        channels::start_polling(&engine);
+        chat::start_manager(&engine);
         // Watches that were on when the app closed start again.
         let to_watch: Vec<String> = lock(&engine.channels).iter().filter(|c| c.watch).map(|c| c.name.clone()).collect();
         for name in to_watch {
@@ -167,6 +177,7 @@ impl Engine {
             toml::to_string_pretty(&s).context("serializing the configuration")?
         );
         kickcapture_core::util::write_atomic(&self.config_path, text.as_bytes())?;
+        *lock(&self.config_mtime) = config_mtime(&self.config_path);
         let new_http = HttpClient::new(&s.network)?;
         *self.http.write().unwrap_or_else(|e| e.into_inner()) = new_http;
         let output_changed = self.settings().general.output_directory != s.general.output_directory;
@@ -177,6 +188,35 @@ impl Engine {
         youtube::refresh_status_now(self);
         self.feed(FeedKind::Info, "", "Settings saved");
         Ok(())
+    }
+
+    /// Picks up what the other app changed on disk: the configuration (if
+    /// its file changed) and the YouTube sign-in. Cheap; call every few seconds.
+    pub fn sync_from_disk(self: &Arc<Self>) {
+        let now = config_mtime(&self.config_path);
+        let changed = {
+            let mut m = lock(&self.config_mtime);
+            let changed = *m != now;
+            *m = now;
+            changed
+        };
+        if changed && now.is_some() {
+            match Settings::load(Some(self.config_path.as_path())) {
+                Ok(s) => {
+                    let output_changed = self.settings().general.output_directory != s.general.output_directory;
+                    if let Ok(http) = HttpClient::new(&s.network) {
+                        *self.http.write().unwrap_or_else(|e| e.into_inner()) = http;
+                    }
+                    *self.settings.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(s);
+                    if output_changed {
+                        self.rescan_library();
+                    }
+                    tracing::info!("settings changed on disk; reloaded");
+                }
+                Err(e) => tracing::warn!(error = %e, "the configuration file changed but is invalid; keeping the current settings"),
+            }
+        }
+        youtube::refresh_status_now(self);
     }
 
     pub fn repaint(&self) {
@@ -238,6 +278,10 @@ impl Engine {
             j.cancel.cancel();
         }
     }
+}
+
+fn config_mtime(p: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
 }
 
 /// Opens a URL or path with the system's default handler (best effort).

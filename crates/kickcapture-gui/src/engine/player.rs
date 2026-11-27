@@ -81,7 +81,8 @@ impl ClipPlayer {
         Self {
             file: file.to_path_buf(),
             duration,
-            size: if vertical { (360, 640) } else { (640, 360) },
+            // The studio's player fills most of its window: decode near that size.
+            size: if vertical { (608, 1080) } else { (1280, 720) },
             ffmpeg,
             frames: None,
             stop: Arc::new(AtomicBool::new(false)),
@@ -134,6 +135,23 @@ impl ClipPlayer {
         self.paused_at = None;
     }
 
+    /// While paused: shows the frame at `at` (the first frame of a new
+    /// clip, or where the seek bar was dropped) without playing.
+    pub fn show_at(&mut self, at: f64) {
+        self.halt();
+        let at = at.clamp(0.0, (self.duration - 0.05).max(0.0));
+        self.stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = sync_channel::<VideoFrame>(1);
+        self.frames = Some(rx);
+        spawn_video(self.ffmpeg.clone(), self.file.clone(), at, self.size, tx, Arc::clone(&self.stop), Arc::clone(&self.error));
+        self.paused_at = Some(at);
+    }
+
+    /// A still frame is on its way (keep repainting).
+    pub fn waiting(&self) -> bool {
+        self.paused_at.is_some() && self.frames.is_some()
+    }
+
     pub fn pause(&mut self) {
         let at = self.position();
         self.halt();
@@ -161,6 +179,12 @@ impl ClipPlayer {
     /// Advances to the frame for the current time. Call every UI frame.
     pub fn tick(&mut self) {
         if self.paused_at.is_some() {
+            // A still frame from `show_at`: take one, then stop decoding.
+            if let Some(f) = self.frames.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                self.current = Some(f);
+                self.fresh = true;
+                self.halt();
+            }
             return;
         }
         let t = self.position();

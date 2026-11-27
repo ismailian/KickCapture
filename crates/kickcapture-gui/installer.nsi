@@ -1,5 +1,5 @@
 ; KickCapture: cargo-packager 0.11.8's default template with the notifier
-; steps added (search "KickCapture:"). Re-copy it when upgrading cargo-packager.
+; and Studio steps added (search "KickCapture:"). Re-copy it when upgrading cargo-packager.
 ; Set the compression algorithm.
 !if "{{compression}}" == ""
   SetCompressor /SOLID lzma
@@ -484,6 +484,9 @@ Section Install
   Pop $0
   nsis_tauri_utils::KillProcess "kickcapture-notify.exe"
   Pop $0
+  ; KickCapture: the Studio app too, so its exe can be replaced.
+  nsis_tauri_utils::KillProcess "kickcapture-studio.exe"
+  Pop $0
   Sleep 500
 
   ; Copy main executable
@@ -597,6 +600,9 @@ Section Uninstall
   ; KickCapture: remove the notifier's task and registrations and stop it, so its exe can be deleted.
   nsExec::Exec '"$INSTDIR\kickcapture-notify.exe" uninstall'
   Pop $0
+  ; KickCapture: stop the Studio app so its exe can be deleted.
+  nsis_tauri_utils::KillProcess "kickcapture-studio.exe"
+  Pop $0
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
@@ -638,6 +644,7 @@ Section Uninstall
   ; Remove start menu shortcut
   !insertmacro MUI_STARTMENU_GETFOLDER Application $AppStartMenuFolder
   Delete "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
+  Delete "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME} Studio.lnk"
   RMDir "$SMPROGRAMS\$AppStartMenuFolder"
 
   ; Remove desktop shortcuts
@@ -688,4 +695,6 @@ Function CreateStartMenuShortcut
   CreateDirectory "$SMPROGRAMS\$AppStartMenuFolder"
   CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   ApplicationID::Set "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk" "${IDENTIFIER}"
+  ; KickCapture: the Studio app, beside the main one.
+  CreateShortcut "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME} Studio.lnk" "$INSTDIR\kickcapture-studio.exe"
 FunctionEnd

@@ -65,15 +65,20 @@ fn kind_style(k: FeedKind) -> (&'static str, Color32) {
 
 fn feed(app: &mut App, ui: &mut Ui) {
     chips_row(ui, |ui| {
-        if theme::chip(ui, "all", app.bottom_ui.feed_kind.is_none()).clicked() {
-            app.bottom_ui.feed_kind = None;
-        }
-        for k in [FeedKind::Live, FeedKind::Recording, FeedKind::Finished, FeedKind::Failed, FeedKind::Job] {
-            let (t, c) = kind_style(k);
-            if theme::chip_dot(ui, &t.to_lowercase(), app.bottom_ui.feed_kind == Some(k), Some(c), None).clicked() {
-                app.bottom_ui.feed_kind = if app.bottom_ui.feed_kind == Some(k) { None } else { Some(k) };
-            }
-        }
+        // A narrow pane scrolls these sideways (wheel / drag) rather than hiding the last ones.
+        egui::ScrollArea::horizontal().id_salt("feed-chips").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                if theme::chip(ui, "all", app.bottom_ui.feed_kind.is_none()).clicked() {
+                    app.bottom_ui.feed_kind = None;
+                }
+                for k in [FeedKind::Live, FeedKind::Recording, FeedKind::Finished, FeedKind::Failed, FeedKind::Job] {
+                    let (t, c) = kind_style(k);
+                    if theme::chip_dot(ui, &t.to_lowercase(), app.bottom_ui.feed_kind == Some(k), Some(c), None).clicked() {
+                        app.bottom_ui.feed_kind = if app.bottom_ui.feed_kind == Some(k) { None } else { Some(k) };
+                    }
+                }
+            });
+        });
     });
     let filter = app.bottom_ui.feed_kind;
     let items: Vec<_> = lock(&app.engine.feed).iter().filter(|i| filter.is_none_or(|k| i.kind == k)).take(400).cloned().collect();
@@ -208,7 +213,8 @@ pub fn jobs(app: &mut App, ui: &mut Ui) {
         let badge = if running > 0 { Some((running.to_string(), theme::CYAN)) } else { (!rows.is_empty()).then(|| (rows.len().to_string(), theme::MUTED)) };
         theme::tabs(ui, &[Tab { icon: Some(Icon::Refresh), label: "Jobs", badge }], 0);
         ui.add_space(px(8.0));
-        ui.label(theme::note(format!("{running} running · {} total · details in Logs", rows.len())));
+        let more = if app.mode == crate::app::Mode::Capture { " · details in Logs" } else { " · hover a failed one for why" };
+        ui.label(theme::note(format!("{running} running · {} total{more}", rows.len())));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.add_space(px(10.0));
             if rows.len() > running && theme::small_button(ui, "Clear finished").clicked() {
@@ -236,7 +242,7 @@ pub fn jobs(app: &mut App, ui: &mut Ui) {
     theme::hairline(ui);
     egui::ScrollArea::vertical().id_salt("jobs").auto_shrink([false, false]).show(ui, |ui| {
         if rows.is_empty() {
-            theme::note_row(ui, "No jobs yet. Clip it, Inspect, Recover, Render and Publish run here.");
+            theme::note_row(ui, if app.mode == crate::app::Mode::Studio { "No jobs yet. Renders and uploads run here." } else { "No jobs yet. Clip it, Inspect, Recover, Render and Publish run here." });
         }
         for r in rows {
             let (resp, state_resp) = theme::row(ui, px(26.0), |ui| {
@@ -258,8 +264,12 @@ pub fn jobs(app: &mut App, ui: &mut Ui) {
                 state_resp.on_hover_text(e);
             }
             if let Some(d) = &r.dir {
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Show the recording in the library").clicked() {
+                let studio = app.mode == crate::app::Mode::Studio;
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if studio { "Show this recording's clips" } else { "Show the recording in the library" }).clicked() {
                     app.library.selected = Some(d.clone());
+                    if studio {
+                        app.studio.open(d.clone());
+                    }
                 }
             }
         }

@@ -236,6 +236,8 @@ pub fn row<R>(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui) -> R) -> (Resp
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let inner = Rect::from_min_max(Pos2::new(rect.left() + pad(), rect.top()), Pos2::new(rect.right() - pad(), rect.bottom()));
     let mut child = ui.new_child(UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
+    // Content wider than the row must not paint over the pane next to it.
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
     let r = add(&mut child);
     (resp, r)
 }

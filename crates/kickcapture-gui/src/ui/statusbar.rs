@@ -32,12 +32,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     ui.horizontal_centered(|ui| {
         ui.add_space(px(14.0));
         ui.spacing_mut().item_spacing.x = px(6.0);
-        let active = app.engine.active_slots();
-        item(ui, Some(if active > 0 { theme::RED } else { theme::DIM }), &format!("{active}/{MAX_SLOTS} recording"), theme::TEXT_2);
-        let watching = lock(&app.engine.watchers).len();
-        item(ui, Some(if watching > 0 { theme::CYAN } else { theme::DIM }), &format!("{watching} watching"), theme::MUTED);
-        let live = lock(&app.engine.channels).iter().filter(|c| c.status.is_live()).count();
-        item(ui, None, &format!("{live} live"), theme::MUTED);
+        if app.mode == crate::app::Mode::Capture {
+            let active = app.engine.active_slots();
+            item(ui, Some(if active > 0 { theme::RED } else { theme::DIM }), &format!("{active}/{MAX_SLOTS} recording"), theme::TEXT_2);
+            let watching = lock(&app.engine.watchers).len();
+            item(ui, Some(if watching > 0 { theme::CYAN } else { theme::DIM }), &format!("{watching} watching"), theme::MUTED);
+            let live = lock(&app.engine.channels).iter().filter(|c| c.status.is_live()).count();
+            item(ui, None, &format!("{live} live"), theme::MUTED);
+        }
         let jobs = lock(&app.engine.jobs).iter().filter(|j| j.is_running()).count();
         if jobs > 0 {
             item(ui, Some(theme::AMBER), &format!("{jobs} job{} running", if jobs == 1 { "" } else { "s" }), theme::TEXT_2);
