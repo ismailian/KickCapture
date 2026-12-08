@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy Policy · KickCapture</title>
+  <meta name="description" content="What data KickCapture and this website handle, where it goes and what stays on your computer.">
+  <meta name="theme-color" content="#0f0e0c">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/favicon-32.png" sizes="32x32" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="mast">
+  <div class="frame">
+    <a class="logo" href="./"><img src="assets/icon.svg" alt="" width="26" height="26">KickCapture</a>
+    <span></span>
+    <a class="back mono" href="./">← Back to home</a>
+  </div>
+</header>
+
+<main id="main" class="doc frame">
+  <div class="doc-grid">
+    <span class="mono">Legal · Privacy</span>
+    <article>
+      <h1>Privacy <em>Policy</em></h1>
+      <p class="updated mono">Effective 8 December 2026</p>
+
+      <p><strong>Short version:</strong> KickCapture has no accounts, no analytics and no telemetry. Your recordings, clips, transcripts and settings stay on your computer. The app only contacts the services you use it with: Kick to record, and OpenAI and YouTube only if you set them up yourself.</p>
+
+      <h2>The KickCapture app</h2>
+      <p>KickCapture (the desktop app, the Studio window and the <code>kickcapture</code> command line tool) runs entirely on your computer. We, the developers, do not run any server that the app talks to, and we never receive your data.</p>
+
+      <h3 class="mono" style="margin-top:28px">What is stored on your computer</h3>
+      <ul>
+        <li><strong>Settings</strong> in a <code>config.toml</code> file in your user profile (on Windows, under <code>%APPDATA%\kickcapture</code>), including your channel list and, if you enter one, your OpenAI API key.</li>
+        <li><strong>Recordings</strong> (video segments, <code>recording.ts</code>, chat logs, transcripts, clips and rendered videos) in the folder you choose, by default <code>Videos\KickCapture</code>.</li>
+        <li><strong>YouTube sign-in token</strong>, if you sign in, saved next to the configuration file. Signing out revokes it and deletes it.</li>
+      </ul>
+      <p>You can delete any of these files at any time. Uninstalling the app does not delete your recordings.</p>
+
+      <h3 class="mono" style="margin-top:28px">What the app sends, and to whom</h3>
+      <table>
+        <thead><tr><th>Service</th><th>When</th><th>What is sent</th></tr></thead>
+        <tbody>
+          <tr><td>Kick</td><td>When you add, check, record or watch a channel</td><td>Ordinary requests a logged-out viewer's browser makes: channel lookups, the video stream and the public chat. No Kick account is used.</td></tr>
+          <tr><td>OpenAI</td><td>Only if you add your own API key and run transcription or AI moment finding</td><td>The audio of the clip or stream being transcribed, and for moment finding, the transcript text with chat and loudness markers. Your use is billed to your key and governed by <a href="https://openai.com/policies/">OpenAI's policies</a>.</td></tr>
+          <tr><td>Google / YouTube</td><td>Only if you sign in to YouTube and click publish</td><td>The sign-in itself, and the clips you publish with their title, description and tags. Governed by <a href="https://policies.google.com/privacy">Google's Privacy Policy</a> and YouTube's Terms of Service.</td></tr>
+        </tbody>
+      </table>
+      <p>The review page that <code>kickcapture review</code> opens is served from your own computer on <code>127.0.0.1</code> only, behind a random token, and is not reachable from other devices.</p>
+
+      <h2>This website</h2>
+      <p>This site is a static page. It sets no cookies, has no analytics or tracking scripts and has no forms.</p>
+      <ul>
+        <li><strong>Hosting:</strong> the site is served by Cloudflare Pages. Like any web host, Cloudflare processes your IP address and request details to deliver the page and protect it from abuse. See <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare's Privacy Policy</a>.</li>
+        <li><strong>Fonts:</strong> fonts load from Google Fonts, so your browser contacts Google's servers. See <a href="https://policies.google.com/privacy">Google's Privacy Policy</a>.</li>
+        <li><strong>Downloads and source code</strong> are hosted on GitHub, under <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub's Privacy Statement</a>.</li>
+      </ul>
+
+      <h2>Children</h2>
+      <p>KickCapture is not directed at children under 13, and we do not knowingly collect information from anyone, including children.</p>
+
+      <h2>Changes</h2>
+      <p>If this policy changes, the new version will be posted on this page with a new effective date. The history of every change is public in the <a href="https://github.com/ismailian/KickCapture">GitHub repository</a>.</p>
+
+      <h2>Contact</h2>
+      <p>Questions about privacy? Open an issue on <a href="https://github.com/ismailian/KickCapture/issues">GitHub</a>.</p>
+    </article>
+  </div>
+</main>
+
+<div class="frame">
+  <footer class="mono">
+    <span>© 2026 KickCapture · Not affiliated with Kick</span>
+    <nav aria-label="Footer"><a href="privacy.html" aria-current="page">Privacy</a><a href="terms.html">Terms</a><a href="https://github.com/ismailian/KickCapture">GitHub</a></nav>
+  </footer>
+</div>
+</body>
+</html>
