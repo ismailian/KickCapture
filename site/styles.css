@@ -138,6 +138,8 @@ h2 em { color: var(--signal); }
 
 /* ---------- CLI ---------- */
 .cli { display: grid; grid-template-columns: 1fr 1.2fr; gap: clamp(32px, 5vw, 80px); align-items: center; }
+/* Grid items default to min-width: auto, so long <pre> lines widen the column; let the prompter scroll instead. */
+.cli > *, .cli .sec-head > * { min-width: 0; }
 .cli .sec-head { grid-template-columns: 1fr; margin: 0; }
 .cli .sec-head .mono { padding: 0; }
 .prompter { background: #000; border: 1px solid var(--ink-line); }
