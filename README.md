@@ -1,5 +1,9 @@
 KickCapture
 
+**Website: [kickcapture-app.pages.dev](https://kickcapture-app.pages.dev)** · [Download for Windows](https://github.com/ismailian/KickCapture/releases/latest)
+
+![KickCapture recording two live channels with live previews and chat](site/assets/demo.gif)
+
 «A native Rust CLI application for capturing Kick livestreams directly from their HLS delivery streams and saving them locally without screen recording, transcoding, or external media executables.»
 
 Project status: MVP + monitoring + live assembly + Linux build + YouTube publishing + chat capture + clip detection + transcription + AI moment finding + review page + rendering + Shorts + desktop app implemented (v0.9.0)
