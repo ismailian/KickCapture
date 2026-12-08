@@ -2,6 +2,7 @@
 name = "kickcapture-review"
 description = "Local review page for KickCapture clips: watch, keep or discard, edit titles"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true

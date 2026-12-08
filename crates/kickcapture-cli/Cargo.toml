@@ -2,6 +2,7 @@
 name = "kickcapture-cli"
 description = "KickCapture - native Kick livestream recorder"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true

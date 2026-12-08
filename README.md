@@ -1749,3 +1749,7 @@ The recording should preserve the selected stream's original compressed media, s
 Once this works reliably, the clipping application can consume these recordings without needing to know anything about Kick's internal playback infrastructure.
 
 The recorder should be a standalone, reusable Rust media acquisition engine.
+
+---
+
+License: MIT, see [LICENSE](LICENSE).

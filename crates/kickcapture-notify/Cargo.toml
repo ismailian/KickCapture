@@ -2,6 +2,7 @@
 name = "kickcapture-notify"
 description = "KickCapture background notifier: a desktop notification when a saved channel goes live"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true

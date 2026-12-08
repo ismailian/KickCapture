@@ -2,6 +2,7 @@
 name = "kickcapture-gui"
 description = "KickCapture desktop app: record, watch, clip and publish Kick livestreams"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true

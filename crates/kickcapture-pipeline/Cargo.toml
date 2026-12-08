@@ -2,6 +2,7 @@
 name = "kickcapture-pipeline"
 description = "KickCapture workflows shared by the CLI and the desktop app: watching, recovery, transcription, AI moments, rendering, publishing plans"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
